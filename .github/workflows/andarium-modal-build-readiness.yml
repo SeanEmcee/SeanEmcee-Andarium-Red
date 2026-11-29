@@ -50,12 +50,16 @@ jobs:
                   or verified.get('manifest_projects_verified_before_snapshot') != 1239
                   or verified.get('restore_sample_verified') != 'external/zlib'):
               raise SystemExit('SNAPSHOT_IDENTITY_OR_VERIFICATION_MISMATCH')
-          modal.Image.from_id(expected).hydrate()
+          image = modal.Image.from_id(expected)
+          if image.object_id != expected:
+              raise SystemExit('SNAPSHOT_LOOKUP_ID_MISMATCH')
           print('VERIFIED_SNAPSHOT_METADATA_REACHABLE')
+          print('HISTORICAL_SOURCE_PINS=1239; RESTORE_SAMPLE=external/zlib; FRESH_FULL_RESTORE_NOT_TESTED')
           try:
               modal.Workspace.from_context().billing.summary()
           except Exception as exc:
               print('BILLING_API_UNAVAILABLE=' + type(exc).__name__)
+              raise SystemExit('READINESS_BLOCKED: billing API unavailable')
           else:
               print('BILLING_API_REACHABLE; private balances omitted')
           print('COMPILATION_NOT_STARTED: confirm zero-out-of-pocket usage limit and writable builder')
