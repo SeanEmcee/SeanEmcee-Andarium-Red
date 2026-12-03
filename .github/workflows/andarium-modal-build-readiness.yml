@@ -103,3 +103,7 @@ jobs:
         run: |
           python3 tools/modal_qualification_reconcile.py --selftest
           python3 tools/modal_qualification_reconcile.py --inspect
+      - name: Test bounded checkpoint transport and actual local Ninja resume
+        run: |
+          command -v ninja
+          python3 tools/modal_checkpoint_transport.py --selftest
