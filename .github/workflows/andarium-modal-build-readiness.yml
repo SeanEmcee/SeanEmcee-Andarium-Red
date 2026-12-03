@@ -64,3 +64,10 @@ jobs:
               print('BILLING_API_REACHABLE; private balances omitted')
           print('COMPILATION_NOT_STARTED: confirm zero-out-of-pocket usage limit and writable builder')
           PY
+      - name: Test Stage 2 evidence evaluator without credentials
+        run: python3 tools/modal_stage2_readiness.py --selftest
+      - name: Inspect Stage 2 billing and volume scope without allocating compute
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python3 tools/modal_stage2_readiness.py
