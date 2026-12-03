@@ -31,9 +31,9 @@ jobs:
       - name: Resolve disposable Debian Bookworm base and qualify actual build inputs
         run: |
           set -euo pipefail
-          docker pull --platform linux/amd64 debian:bookworm
-          docker image inspect debian:bookworm --format '{{json .RepoDigests}}'
-          image="$(docker image inspect debian:bookworm --format '{{.Id}}')"
+          docker pull --platform linux/amd64 debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+          docker image inspect debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75 --format '{{json .RepoDigests}}'
+          image="$(docker image inspect debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75 --format '{{.Id}}')"
           docker run --rm --platform linux/amd64 --env ANDARIUM_DISPOSABLE_CI=1 \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/qualification" \
             "$image" bash /qualification/readiness/tools/qualify_debian_source_inputs.sh
