@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-from urllib.parse import urlsplit
 
 ROOT_IMAGE = 'im-vLxIQm8xp7TDwbfF7rCtOd'
 CPU_KEY = 'cpu_hour_cost_sandbox'
@@ -21,11 +20,10 @@ def rates_per_second(rates):
             max(values[1] / Decimal(3600), Decimal('0.00000667')))
 
 
-def owner_scope(now, url, containers):
+def owner_scope(now, workspace_name, containers):
     if not datetime(2026, 12, 3, 21, 51, tzinfo=timezone.utc) <= now < OWNER_EVIDENCE_UNTIL:
         raise ValueError('owner scope evidence outside reviewed window')
-    parts = urlsplit(url)
-    if parts.scheme != 'https' or parts.netloc != 'modal.com' or not parts.path.startswith('/apps/seanemcee/main/ap-'):
+    if workspace_name != 'seanemcee':
         raise ValueError('workspace identity mismatch')
     if containers != []:
         raise ValueError('active or unknown container inventory')
@@ -43,10 +41,11 @@ def launch():
     check_event(os.environ)
     import modal
     from modal_vm_qualification import inspect_provider, qualify_after_review
-    app = inspect_provider(modal)
-    raw = subprocess.check_output(['modal','container','list','--env','main','--json'], timeout=30, text=True)
-    owner_scope(datetime.now(timezone.utc), app.get_dashboard_url(), json.loads(raw))
+    inspect_provider(modal)
     workspace = modal.Workspace.from_context()
+    workspace.hydrate()
+    raw = subprocess.check_output(['modal','container','list','--env','main','--json'], timeout=30, text=True)
+    owner_scope(datetime.now(timezone.utc), workspace.name, json.loads(raw))
     summary = workspace.billing.summary()
     cpu, ram = rates_per_second(workspace.billing.rates())
     # Conservative: treat every dollar of gross metered cost as already
@@ -60,8 +59,8 @@ def launch():
 def selftest():
     d = Decimal
     now = datetime(2026,12,3,22,0,tzinfo=timezone.utc)
-    url = 'https://modal.com/apps/seanemcee/main/ap-example'
-    owner_scope(now,url,[])
+    name = 'seanemcee'
+    owner_scope(now,name,[])
     rates = {CPU_KEY:d('0.141912'), RAM_KEY:d('0.024012')}
     assert rates_per_second(rates) == (d('0.00003942'),d('0.00000667'))
     assert rates_per_second({CPU_KEY:d('0.01'),RAM_KEY:d('0.01')}) == (d('0.00003942'),d('0.00000667'))
@@ -70,7 +69,8 @@ def selftest():
         try: rates_per_second(bad)
         except ValueError: pass
         else: raise AssertionError('bad rates accepted')
-    for args in ((OWNER_EVIDENCE_UNTIL,url,[]),(now,url.replace('seanemcee','other'),[]),(now,url,[{}]),(now,url,{})):
+    for args in ((OWNER_EVIDENCE_UNTIL,name,[]),(now,'other',[]),(now,name,[{}]),(now,name,{}),
+                 (now,None,[]),(now,'https://modal.com/apps/seanemcee/main/ap-example',[])):
         try: owner_scope(*args)
         except ValueError: pass
         else: raise AssertionError('bad scope accepted')
@@ -80,7 +80,7 @@ def selftest():
         try: check_event(env | {key:'wrong'})
         except ValueError: pass
         else: raise AssertionError('bad event accepted')
-    print('PASS: 18 admission cases; no provider calls')
+    print('PASS: 20 admission cases; no provider calls')
 
 
 if __name__ == '__main__':

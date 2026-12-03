@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qualify:
-    if: github.event.before == 'c24d91adb4f72c0ff968f770af1489e0910a9289' && github.run_attempt == 1
+    if: github.event.before == 'f2e492906f474386cdfbfb1781642dcd923124ae' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
