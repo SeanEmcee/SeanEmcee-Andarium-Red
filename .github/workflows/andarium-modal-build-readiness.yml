@@ -71,3 +71,19 @@ jobs:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: python3 tools/modal_stage2_readiness.py
+      - name: Verify bounded checkpoint writes on local fixture
+        run: python3 tools/modal_checkpoint_limit.py --selftest
+      - name: Read authenticated workspace pricing without allocating compute
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          python - <<'PY'
+          from decimal import Decimal
+          from collections.abc import Mapping
+          import modal
+          rates = modal.Workspace.from_context().billing.rates()
+          if not isinstance(rates, Mapping) or not rates or not all(isinstance(v, Decimal) and v.is_finite() and v >= 0 for v in rates.values()):
+              raise SystemExit('WORKSPACE_RATE_SCHEMA_UNVERIFIED')
+          print('WORKSPACE_RATE_MAPPING_REACHABLE; rate values omitted; units and admission not yet validated')
+          PY
