@@ -1,0 +1,40 @@
+name: Andarium Red - newly authorized two VM recovery fixture
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-modal-recovery-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.event.before == 'f83937b39baf6cd201a778c014e341d064b8881d' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preserve original producer and consumed one-shot qualification
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code f83937b39baf6cd201a778c014e341d064b8881d HEAD -- tools/modal_vm_qualification.py tools/modal_qualification_admission.py .github/workflows/andarium-modal-vm-qualification-once.yml
+          python3 tests/test_persistent_android17_workflow.py
+          python3 tools/modal_restored_base_verify.py --selftest
+          python3 tools/modal_checkpoint_stage.py --selftest
+          python3 tools/modal_recovery_once.py --selftest
+      - run: python -m pip install -q modal==1.6.4
+      - name: Verify actual current admission and perform at most two newly authorized sequential tests
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+          PYTHONUNBUFFERED: '1'
+        run: python3 tools/modal_recovery_once.py --run
