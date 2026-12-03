@@ -107,3 +107,5 @@ jobs:
         run: |
           command -v ninja
           python3 tools/modal_checkpoint_transport.py --selftest
+      - name: Verify isolated staged recovery with actual Ninja and unsafe archive cases
+        run: python3 tools/modal_checkpoint_stage.py --selftest
