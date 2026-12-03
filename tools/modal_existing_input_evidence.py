@@ -79,6 +79,20 @@ def inspect():
             raise ValueError("required source repo manifest missing")
         if label == "PREPARED_SOURCE_MARKER" and not present:
             print("PREPARED_SOURCE_STATUS=MARKER_ABSENT; NO_COMPILE_ADMISSION", flush=True)
+    # Exact paths from the immutable Kernarium preparer and source-only preflight.
+    # Presence is not commit/tree verification or LFS materialization proof.
+    for label, path in (
+        ("MESA_VENUS", "external/mesa3d-venus/.git/HEAD"),
+        ("TALKBACK", "external/talkback/.git/HEAD"),
+        ("ESPEAK_NG", "external/espeak-ng/.git/HEAD"),
+        ("LIBSONIC", "external/espeak-ng/sonic/.git/HEAD"),
+        ("JAVA21", "prebuilts/jdk/jdk21/linux-x86/bin/java"),
+        ("NINJA", "prebuilts/build-tools/linux-x86/bin/ninja"),
+        ("REPO_PIN_MANIFEST", ".repo/local_manifests/pin.xml"),
+    ):
+        present = exact_path_present(vol, "aosp17/" + path, NotFoundError)
+        print("AUX_" + label + "_METADATA_PRESENT=" + str(present).upper(), flush=True)
+    print("AUXILIARY_SOURCE_AND_LFS_INTEGRITY=UNVERIFIED")
     print("FULL_LIVE_SOURCE_PROJECT_RECHECK=UNVERIFIED")
     print("NO_VOLUME_WRITES; NO_NEW_MODAL_ALLOCATION")
 
