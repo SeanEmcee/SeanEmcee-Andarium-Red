@@ -1,0 +1,104 @@
+name: Andarium Red - bounded auxiliary source cache
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-auxiliary-cache.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  pack:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      seal: ${{ steps.pack.outputs.seal }}
+      key: ${{ steps.pack.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preserve original producer and build actual pinned auxiliary groups
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git "$RUNNER_TEMP/Kernarium"
+          git -C "$RUNNER_TEMP/Kernarium" checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+          python3 tools/modal_auxiliary_materialize.py --kernarium "$RUNNER_TEMP/Kernarium" --workspace "$RUNNER_TEMP/auxiliary-mesa" --kind mesa
+          python3 tools/modal_auxiliary_materialize.py --kernarium "$RUNNER_TEMP/Kernarium" --workspace "$RUNNER_TEMP/auxiliary-accessibility" --kind accessibility
+      - name: Seal full source pack and verify fresh staged extraction before saving
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/andarium-auxiliary-pack"
+          archive="$RUNNER_TEMP/andarium-auxiliary-pack/sources.tar"
+          tar --format=pax --sort=name --pax-option=delete=atime,delete=ctime --xattrs --acls --selinux -cf "$archive" -C "$RUNNER_TEMP" auxiliary-mesa auxiliary-accessibility
+          test "$(stat -c %s "$archive")" -le 1073741824
+          seal="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python3 tools/modal_auxiliary_pack.py --archive "$archive" --parent "$RUNNER_TEMP" --kernarium "$RUNNER_TEMP/Kernarium" --seal "$seal"
+          printf 'seal=%s\nkey=andarium-auxiliary-fbe12ee-v1-%s\n' "$seal" "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+      - name: Check actual free repository cache capacity immediately before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/actions/cache"
+          gh api "$base/storage-limit" > "$RUNNER_TEMP/cache-limit.json"
+          gh api "$base/usage" > "$RUNNER_TEMP/cache-usage.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" > "$RUNNER_TEMP/cache-list.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])
+          limit=json.loads((p/"cache-limit.json").read_text())["max_cache_size_gb"]
+          usage=json.loads((p/"cache-usage.json").read_text())
+          pages=json.loads((p/"cache-list.json").read_text())
+          rows=[r for page in pages for r in page["actions_caches"]]
+          assert type(limit) is int and 0 < limit <= 10, "configured cache ceiling unknown or exceeds free allowance"
+          assert usage["full_name"] == os.environ["GITHUB_REPOSITORY"], "repo mismatch"
+          assert pages and len(rows)==pages[0]["total_count"] and len({r["id"] for r in rows})==len(rows), "incomplete cache inventory"
+          assert all(type(r["size_in_bytes"]) is int and r["size_in_bytes"]>=0 for r in rows)
+          assert type(usage["active_caches_size_in_bytes"]) is int and usage["active_caches_size_in_bytes"]>=0
+          assert not any(r["key"]=="andarium-auxiliary-fbe12ee-v1-"+os.environ["GITHUB_RUN_ID"] for r in rows), "cache key already present"
+          used=max(usage["active_caches_size_in_bytes"],sum(r["size_in_bytes"] for r in rows))
+          assert used+2*1024**3 <= limit*1024**3, "insufficient free cache reserve"
+          print(f"FREE_CACHE_RESERVATION_PASS limit_GiB={limit} used_bytes={used} reserved_bytes={2*1024**3}")
+          PY
+      - name: Save verified public source pack without replacing any existing key
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/andarium-auxiliary-pack
+          key: ${{ steps.pack.outputs.key }}
+  restore:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore exact key on a separate runner (no fallback)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/andarium-auxiliary-pack
+          key: ${{ needs.pack.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Verify independent seal and actual original upstream verifiers
+        env:
+          EXPECTED_SEAL: ${{ needs.pack.outputs.seal }}
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git "$RUNNER_TEMP/Kernarium"
+          git -C "$RUNNER_TEMP/Kernarium" checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+          python3 tools/modal_auxiliary_pack.py --archive "$RUNNER_TEMP/andarium-auxiliary-pack/sources.tar" --parent "$RUNNER_TEMP" --kernarium "$RUNNER_TEMP/Kernarium" --seal "$EXPECTED_SEAL"
+          echo AUXILIARY_CROSS_RUNNER_CACHE_RECOVERY_PASS
