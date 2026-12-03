@@ -1,0 +1,45 @@
+name: Andarium Red - verify existing build inputs (read only)
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-modal-input-verification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Confirm original producer and pinned downloader unchanged
+        run: |
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+      - run: python -m pip install -q modal==1.6.4
+      - name: Read actual original pinned manifest and bounded metadata (no new allocation)
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python3 tools/modal_existing_input_evidence.py --inspect
+      - name: Download existing pinned public kernel archive and verify using original source
+        run: |
+          set -euo pipefail
+          python3 scripts/download_verified_kernel_circleci.py
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git .build/Kernarium
+          git -C .build/Kernarium checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+          test "$(git -C .build/Kernarium rev-parse HEAD)" = fbe12ee72d195f0241c4fc24090a98b259026604
+          common="$PWD/.build/Kernarium/kernel/common"
+          kernel="$PWD/.build/android-6.18-arm64-4k-20261119-6.18.60-ca1"
+          python3 -B "$common/artifacts/verify-kernel-artifact.py" --artifact "$kernel" --common-root "$common" --kernel-metadata "$PWD/.build/Kernarium/kernel/mainline-6.18/patches/metadata.env" --abi-metadata "$common/abi/identity.env"
+          python3 -B "$common/artifacts/verify-kernel-artifact.py" --artifact "$kernel" --common-root "$common" --abi-metadata "$common/abi/identity.env" --compatible --expected-family android-6.18 --expected-slice arm64 --expected-release-series 6.18 --descriptor "$PWD/.build/Kernarium/kernel/mainline-6.18/artifacts/accepted-android-4k.env"
+          echo PINNED_KERNEL_ACTUAL_VERIFIERS_PASS
