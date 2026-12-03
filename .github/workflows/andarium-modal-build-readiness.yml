@@ -87,3 +87,12 @@ jobs:
               raise SystemExit('WORKSPACE_RATE_SCHEMA_UNVERIFIED')
           print('WORKSPACE_RATE_MAPPING_REACHABLE; rate values omitted; units and admission not yet validated')
           PY
+      - name: Test qualification budget and launcher contracts (no provider writes)
+        run: |
+          python3 tools/modal_qualification_budget.py --selftest
+          python3 tools/modal_vm_qualification.py --selftest
+      - name: Verify actual SDK signature, workspace scope and rate labels without allocation
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python3 tools/modal_vm_qualification.py --inspect
