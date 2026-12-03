@@ -26,6 +26,8 @@ jobs:
         run: |
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
       - run: python -m pip install -q modal==1.6.4
+      - name: Test missing metadata handling against installed SDK
+        run: python3 tools/modal_existing_input_evidence.py --selftest
       - name: Read actual original pinned manifest and bounded metadata (no new allocation)
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}

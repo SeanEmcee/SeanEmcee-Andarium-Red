@@ -38,8 +38,21 @@ def pins(raw):
         raise ValueError("manifest count or reference sample differs")
     return result
 
+def exact_path_present(volume, path, missing_error):
+    try:
+        entries = volume.iterdir(path, recursive=False)
+        count = 0
+        for entry in entries:
+            if entry.path.lstrip('/') == path:
+                count += 1
+        return count == 1
+    except (FileNotFoundError, missing_error):
+        return False
+
+
 def inspect():
     import modal
+    from modal.exception import NotFoundError
     workspace = modal.Workspace.from_context()
     workspace.hydrate()
     if workspace.name != "seanemcee":
@@ -60,18 +73,45 @@ def inspect():
         ("NINJA_LOG", "aosp17/out/andarium-red-userdebug/.ninja_log"),
         ("KERNARIUM_HEAD", "AndariumRed/.build/Kernarium/.git/HEAD"),
     ):
-        try:
-            entries = list(vol.listdir(path, recursive=False))
-        except FileNotFoundError:
-            entries = []
-        # A directory or non-exact result does not count as a file receipt.
-        exact = [e for e in entries if e.path.lstrip("/") == path]
-        print(label + "_METADATA_PRESENT=" + str(len(exact) == 1).upper(), flush=True)
+        present = exact_path_present(vol, path, NotFoundError)
+        print(label + "_METADATA_PRESENT=" + str(present).upper(), flush=True)
+        if label == "SOURCE_REPO_MANIFEST" and not present:
+            raise ValueError("required source repo manifest missing")
+        if label == "PREPARED_SOURCE_MARKER" and not present:
+            print("PREPARED_SOURCE_STATUS=MARKER_ABSENT; NO_COMPILE_ADMISSION", flush=True)
     print("FULL_LIVE_SOURCE_PROJECT_RECHECK=UNVERIFIED")
     print("NO_VOLUME_WRITES; NO_NEW_MODAL_ALLOCATION")
 
+def selftest():
+    from types import SimpleNamespace
+    from modal.exception import NotFoundError
+    class VolumeFixture:
+        def __init__(self, entries=(), error=None):
+            self.entries, self.error = entries, error
+        def iterdir(self, path, recursive=False):
+            assert not recursive
+            if self.error is not None:
+                raise self.error
+            yield from self.entries
+    path = "aosp17/.andarium-red-source-checkpoint.json"
+    assert exact_path_present(VolumeFixture([SimpleNamespace(path="/"+path)]), path, NotFoundError)
+    assert not exact_path_present(VolumeFixture(error=NotFoundError("path absent")), path, NotFoundError)
+    assert not exact_path_present(VolumeFixture(error=FileNotFoundError(path)), path, NotFoundError)
+    assert not exact_path_present(VolumeFixture([SimpleNamespace(path=path+".old")]), path, NotFoundError)
+    assert not exact_path_present(VolumeFixture(), path, NotFoundError)
+    try:
+        exact_path_present(VolumeFixture(error=PermissionError("denied")), path, NotFoundError)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("permission error incorrectly treated as missing")
+    print("PASS: 6 exact path metadata cases including actual SDK NotFoundError; no provider calls")
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--inspect"]:
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
+    elif sys.argv[1:] == ["--inspect"]:
         inspect()
     else:
         raise SystemExit("read-only metadata inspection only")
