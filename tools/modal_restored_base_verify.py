@@ -14,7 +14,7 @@ from modal_existing_input_evidence import pins, CAP
 from modal_checkpoint_transport import PINS
 
 
-def git(path, *args):
+def git(path, *args, timeout=120):
     env = os.environ.copy()
     for key in tuple(env):
         if key.startswith('GIT_'):
@@ -23,29 +23,66 @@ def git(path, *args):
                GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1',
                GIT_OPTIONAL_LOCKS='0', GIT_ALLOW_PROTOCOL='')
     return subprocess.check_output(
-        ['git', '-C', str(path), *args], text=True, timeout=120, env=env
+        ['git', '-C', str(path), *args], text=True, timeout=timeout, env=env
     ).strip()
 
 
-def verify_projects(root, expected):
+def verify_projects(root, expected, *, workers=4, timeout=None, progress=None):
+    """Same root/HEAD/object invariants, two Git calls per project.
+
+    Bounded batches avoid scheduling the entire manifest on failure. The
+    optional phase deadline includes both Git calls and path resolution.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError('invalid verification concurrency')
+    if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout <= 1800):
+        raise ValueError('invalid verification deadline')
+    start = monotonic()
+    deadline = None if timeout is None else start + timeout
     root = root.resolve(strict=True)
-    for name, revision in expected.items():
+    items = list(expected.items())
+    def remaining():
+        if deadline is None:
+            return 120
+        left = deadline - monotonic()
+        if left <= 0:
+            raise TimeoutError('base verification phase deadline reached')
+        return min(120, left)
+    def one(item):
+        name, revision = item
+        remaining()
         path = root / name
         if not path.is_dir() or path.resolve(strict=True) != path:
             raise ValueError('missing or redirected project: ' + name)
-        top = Path(git(path, 'rev-parse', '--show-toplevel')).resolve(strict=True)
+        # One Git process provides the same four independently checked values.
+        lines = git(path, 'rev-parse', '--path-format=absolute', '--show-toplevel',
+                    '--absolute-git-dir', '--git-common-dir', 'HEAD',
+                    timeout=remaining()).splitlines()
+        if len(lines) != 4:
+            raise ValueError('unexpected Git identity response: ' + name)
+        top, gitdir, common = (Path(p).resolve(strict=True) for p in lines[:3])
         if top != path:
             raise ValueError('project resolved to enclosing repository: ' + name)
-        gitdir = Path(git(path, 'rev-parse', '--absolute-git-dir')).resolve(strict=True)
-        common = Path(git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir')).resolve(strict=True)
         if not gitdir.is_relative_to(root) or not common.is_relative_to(root):
             raise ValueError('Git metadata outside restored tree: ' + name)
-        if git(path, 'rev-parse', 'HEAD') != revision:
+        if lines[3] != revision:
             raise ValueError('wrong base revision: ' + name)
-        if git(path, 'cat-file', '-t', revision) != 'commit':
+        if git(path, 'cat-file', '-t', revision, timeout=remaining()) != 'commit':
             raise ValueError('missing commit object: ' + name)
-    return len(expected)
-
+        remaining()
+    count = 0
+    if progress is not None:
+        progress(0, len(items), 0.0)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        for offset in range(0, len(items), workers * 4):
+            for _ in executor.map(one, items[offset:offset+workers*4]):
+                count += 1
+                if progress is not None and (count % 50 == 0 or count == len(items)):
+                    progress(count, len(items), round(monotonic()-start, 3))
+            remaining()
+    return count
 
 def verify_base(aosp, kernarium):
     aosp = aosp.resolve(strict=True)
