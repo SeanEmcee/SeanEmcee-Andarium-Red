@@ -1,0 +1,40 @@
+name: Andarium Red - one authorized VM qualification
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-modal-vm-qualification-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.event.before == 'c24d91adb4f72c0ff968f770af1489e0910a9289' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check preserved source and qualification contracts before admission
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 tests/test_persistent_android17_workflow.py
+          python3 tools/modal_qualification_budget.py --selftest
+          python3 tools/modal_vm_qualification.py --selftest
+          python3 tools/modal_qualification_admission.py --selftest
+      - run: python -m pip install -q modal==1.6.4
+      - name: Single authorized qualification if all current admission checks pass
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+          PYTHONUNBUFFERED: '1'
+        run: python3 tools/modal_qualification_admission.py --qualify

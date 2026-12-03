@@ -1,8 +1,4 @@
-"""One-shot qualification candidate; normal CLI is strictly read-only.
-
-Execution is intentionally not wired to CI until root image provenance,
-authenticated rate units and all admission evidence have been reviewed.
-"""
+"""One-shot VM qualification; execution gated by the separate admission module."""
 import hashlib
 import inspect
 import io
@@ -97,25 +93,27 @@ def inspect_provider(modal):
     if not keys or any(not re.fullmatch(r"[A-Za-z0-9_. /()-]{1,80}", k) for k in keys):
         raise ValueError("unexpected rate labels")
     print("QUALIFICATION_RATE_LABELS=" + json.dumps(keys))
-    print("QUALIFICATION_ROOT_IMAGE_PROVENANCE_PENDING; NO_ALLOCATION")
+    print("QUALIFICATION_READ_ONLY_INSPECTION_COMPLETE; NO_ALLOCATION")
     return app
 
 
 def qualify_after_review(modal, *, root_id, cpu_rate, ram_rate,
                          eligible_remaining, reviewed_scope):
-    """Not invoked by CLI/CI. Caller must independently prove fresh reviewed
+    """Caller must independently prove fresh reviewed
     rates, root image provenance, account limits and total storage headroom.
     Only a bounded single-use test, never the Android compiler.
     """
     if reviewed_scope != "verified-all-gates":
         raise ValueError("admission evidence missing")
-    if not re.fullmatch(r"im-[A-Z0-9]+", root_id) or root_id == SNAPSHOT:
+    if root_id != "im-vLxIQm8xp7TDwbfF7rCtOd":
         raise ValueError("separate verified root image required")
     app = inspect_provider(modal)
     summary = modal.Workspace.from_context().billing.summary()
-    check_compute_budget(metered=summary.metered_cost, billed=summary.billed_cost,
+    ceiling, reserve = check_compute_budget(metered=summary.metered_cost, billed=summary.billed_cost,
                          eligible_remaining=eligible_remaining,
                          cpu_rate=cpu_rate, ram_rate=ram_rate)
+    print("QUALIFICATION_COMPUTE_CEILING_USD=" + str(ceiling), flush=True)
+    print("QUALIFICATION_RESERVE_USD=" + str(reserve), flush=True)
     root = modal.Image.from_id(root_id)
     snapshot = modal.Image.from_id(SNAPSHOT)
     if root.object_id != root_id or snapshot.object_id != SNAPSHOT:
@@ -136,12 +134,14 @@ def qualify_after_review(modal, *, root_id, cpu_rate, ram_rate,
         if proc.wait() != 0 or len(raw.encode()) > MAX_BYTES:
             raise ValueError("probe failed")
         data = json.loads(raw)
+        print("QUALIFICATION_CAPACITY_OBSERVED=" + json.dumps(data, sort_keys=True), flush=True)
         verify_probe(data)
     finally:
         if sandbox is not None:
             sandbox.terminate(wait=True)
             if sandbox.poll() is None:
                 raise RuntimeError("termination not verified")
+            print("QUALIFICATION_TERMINATION_VERIFIED", flush=True)
     # Readback after termination proves only tiny host-published receipt
     # persistence, not a full source/out archive restore.
     payload = json.dumps({"sandbox_id":sandbox.object_id,"probe":data,
