@@ -28,6 +28,8 @@ jobs:
       - name: Verify original producer unchanged
         working-directory: readiness
         run: git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+      - name: Check exact shell source syntax
+        run: bash -n readiness/tools/qualify_debian_source_inputs.sh
       - name: Resolve disposable Debian Bookworm base and qualify actual build inputs
         run: |
           set -euo pipefail
