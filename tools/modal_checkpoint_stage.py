@@ -58,7 +58,8 @@ def stage_archive(archive, parent, *, roots, max_bytes, max_entries, check):
     known, dirs, links = {}, [], []
     total = 0
     try:
-        with tarfile.open(archive, mode='r|') as tar:
+        stream = None if isinstance(archive, (str, bytes, os.PathLike)) else archive
+        with tarfile.open(name=archive if stream is None else None, fileobj=stream, mode='r|') as tar:
             for member in tar:
                 name = member_path(member.name)
                 if name.parts[0] not in roots or name in known or len(known) >= max_entries:
@@ -67,7 +68,7 @@ def stage_archive(archive, parent, *, roots, max_bytes, max_entries, check):
                     raise ValueError('parent is not an earlier real directory')
                 if len(name.parts) == 1 and not member.isdir():
                     raise ValueError('root must be a directory')
-                if member.sparse is not None or any(k.startswith(('GNU.sparse', 'SCHILY.xattr', 'SCHILY.acl')) for k in member.pax_headers):
+                if member.sparse is not None or any(k.startswith(('GNU.sparse', 'SCHILY.xattr', 'SCHILY.acl', 'RHT.security.')) for k in member.pax_headers):
                     raise ValueError('unsupported sparse or extended metadata')
                 mode, ns = metadata(member)
                 target = stage.joinpath(*name.parts)
@@ -111,9 +112,14 @@ def stage_archive(archive, parent, *, roots, max_bytes, max_entries, check):
         for link in links:
             if not link.resolve(strict=False).is_relative_to(stage):
                 raise ValueError('symlink escapes staging tree')
-        check(stage)
+        # tar can stop at its end marker before the verified transport ends.
+        # Exhaust the stream so a corrupt tail cannot produce a usable stage.
+        if stream is not None:
+            while stream.read(1024 * 1024):
+                pass
         for path, mode, ns in reversed(dirs):
             apply_metadata(path, mode, ns)
+        check(stage)
         return stage
     except BaseException:
         for path, _, _ in dirs:

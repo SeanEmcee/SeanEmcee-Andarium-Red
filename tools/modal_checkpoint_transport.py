@@ -92,11 +92,11 @@ def publish(store, generation, ident, source, payload_cap, reserved_bytes):
     return digest(manifest)
 
 
-def restore(store, generation, ident, seal, destination, payload_cap):
-    """Write only to a caller-owned fresh staging sink; discard on any failure.
+def verified_chunks(store, generation, ident, seal, payload_cap):
+    """Authenticate the manifest first, then each chunk before yielding it.
 
-    Never unpack, execute, or publish the sink until this returns successfully.
-    The expected seal must be obtained from independently retained evidence.
+    Consumers must exhaust the iterator and discard private staging on failure.
+    No activation or execution until the final digest has been verified.
     """
     identity(ident)
     if not isinstance(seal, str) or not SHA.fullmatch(seal) or type(payload_cap) is not int or payload_cap <= 0:
@@ -123,11 +123,19 @@ def restore(store, generation, ident, seal, destination, payload_cap):
         data = read_exact(store, root + f'{i:08d}.bin', row['bytes'])
         if len(data) != row['bytes'] or digest(data) != row['sha256']:
             raise ValueError('chunk integrity failure')
-        if destination.write(data) != len(data):
-            raise OSError('short restore write')
         full.update(data)
+        yield data
     if full.hexdigest() != m['sha256']:
         raise ValueError('checkpoint integrity failure')
+
+
+def restore(store, generation, ident, seal, destination, payload_cap):
+    """Write only to a fresh staging sink; discard on any failure."""
+    total = 0
+    for data in verified_chunks(store, generation, ident, seal, payload_cap):
+        if destination.write(data) != len(data):
+            raise OSError('short restore write')
+        total += len(data)
     return total
 
 
