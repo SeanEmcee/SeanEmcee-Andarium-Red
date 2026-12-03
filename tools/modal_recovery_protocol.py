@@ -226,6 +226,119 @@ class Receipts:
         return self.result
 
 
+# Modal reports a total CMD ARG_MAX of 65536 bytes. Include all UTF-8
+# arguments and terminators, with additional margin for provider accounting.
+CMD_LIMIT = 60000
+PART_SIZE = 30000
+STAGED_CAP = 264192
+
+
+def command_size(command):
+    if any(not isinstance(a,str) or '\0' in a for a in command):
+        raise ValueError('invalid command argument')
+    return sum(len(a.encode('utf-8'))+1 for a in command)
+
+
+def checked_command(command):
+    if command_size(command)>CMD_LIMIT:
+        raise ValueError('command exceeds conservative provider ARG_MAX budget')
+    return command
+
+
+def write_part():
+    import os,re,sys
+    from pathlib import Path
+    path,index,count,data=sys.argv[1:]
+    if not re.fullmatch(r'/tmp/andarium-recovery-input-[0-9a-f]{24}',path):
+        raise ValueError('invalid private staging path')
+    if not re.fullmatch(r'[0-8]',index) or not re.fullmatch(r'[1-9]',count):
+        raise ValueError('invalid part index')
+    i,n=int(index),int(count)
+    if i>=n or not 0<len(data)<=30000 or not data.isascii():
+        raise ValueError('invalid part bytes')
+    root=Path(path)
+    if i==0:
+        root.mkdir(mode=0o700,exist_ok=False)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('invalid stage directory')
+    fd=os.open(root/str(i),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'wb') as f:
+        f.write(data.encode('ascii'))
+    print('STAGED_PART='+index,flush=True)
+
+
+def load_parts(path,count,length,seal):
+    import hashlib,json,os,re,stat
+    from pathlib import Path
+    if not re.fullmatch(r'/tmp/andarium-recovery-input-[0-9a-f]{24}',path):
+        raise ValueError('invalid private staging path')
+    if not re.fullmatch(r'[1-9]',count) or not re.fullmatch(r'[1-9][0-9]{0,5}',length) or not re.fullmatch(r'[0-9a-f]{64}',seal):
+        raise ValueError('invalid staged envelope')
+    n,size=int(count),int(length)
+    if not 0<size<=264192 or n!=(size+29999)//30000:
+        raise ValueError('invalid staged length')
+    root=Path(path)
+    if root.is_symlink() or not root.is_dir() or {x.name for x in root.iterdir()}!={str(i) for i in range(n)}:
+        raise ValueError('missing or unexpected part')
+    raw=bytearray()
+    for i in range(n):
+        expected=min(30000,size-len(raw))
+        fd=os.open(root/str(i),os.O_RDONLY|os.O_NOFOLLOW)
+        with os.fdopen(fd,'rb') as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError('invalid part type')
+            data=f.read(expected+1)
+        if len(data)!=expected:
+            raise ValueError('staged part length mismatch')
+        raw.extend(data)
+    if len(raw)!=size or hashlib.sha256(raw).hexdigest()!=seal:
+        raise ValueError('staged envelope digest mismatch')
+    args=json.loads(raw)
+    if not isinstance(args,list) or not 3<=len(args)<=19 or any(not isinstance(a,str) for a in args):
+        raise ValueError('invalid staged arguments')
+    # Remove only our authenticated temporary parts, never source or Volume.
+    for i in range(n):
+        (root/str(i)).unlink()
+    root.rmdir()
+    return args
+
+
+def staged_commands(source,args,nonce):
+    if not re.fullmatch(r'[0-9a-f]{24}',nonce):
+        raise ValueError('invalid stage identity')
+    envelope=json.dumps(args,ensure_ascii=True,separators=(',',':'))
+    if not 0<len(envelope)<=STAGED_CAP:
+        raise ValueError('staged argument envelope exceeds cap')
+    path='/tmp/andarium-recovery-input-'+nonce
+    parts=[envelope[i:i+PART_SIZE] for i in range(0,len(envelope),PART_SIZE)]
+    writer=inspect.getsource(write_part)+'\nwrite_part()\n'
+    commands=[checked_command(('python3','-B','-c',writer,path,str(i),str(len(parts)),part))
+              for i,part in enumerate(parts)]
+    # The original guest source and verified parser remain unchanged.
+    bootstrap='import sys\n'+inspect.getsource(load_parts)+'\nsys.argv=[sys.argv[0],*load_parts(*sys.argv[1:])]\n'
+    final=checked_command(('python3','-B','-c',bootstrap+source,path,str(len(parts)),
+                           str(len(envelope)),hashlib.sha256(envelope.encode('ascii')).hexdigest()))
+    return commands,final
+
+
+def stage_and_execute(sandbox,source,args,timeout):
+    import secrets
+    commands,final=staged_commands(source,args,secrets.token_hex(12))
+    for i,command in enumerate(commands):
+        proc=sandbox.exec(*command,timeout=15)
+        raw=''
+        for block in proc.stdout:
+            if not isinstance(block,str) or len(raw)+len(block)>128:
+                raise ValueError('invalid staging receipt')
+            raw+=block
+        if proc.wait()!=0 or raw.strip()!='STAGED_PART='+str(i):
+            raise ValueError('guest staging command failed')
+        print('GUEST_INPUT_PART='+str(i+1)+'/'+str(len(commands))+
+              ' CMD_BYTES='+str(command_size(command)),flush=True)
+    print('GUEST_FINAL_CMD_BYTES='+str(command_size(final)),flush=True)
+    return sandbox.exec(*final,timeout=timeout)
+
+
 def execute_existing(sandbox, number, raw, *, file_hash=None):
     """No allocation; caller must enforce single-use admission and termination."""
     if number==1:
@@ -241,7 +354,7 @@ def execute_existing(sandbox, number, raw, *, file_hash=None):
         timeout=60
     else:
         raise ValueError('invalid VM number')
-    process=sandbox.exec('python3','-B','-c',source,*args,timeout=timeout)
+    process=stage_and_execute(sandbox,source,args,timeout)
     receipts=Receipts(number)
     for block in process.stdout:
         receipts.feed(block)
@@ -263,7 +376,27 @@ def inspect_manifest():
     print('LIVE_MANIFEST_RAW_BYTES='+str(len(raw)))
     print('LIVE_MANIFEST_ARGUMENT_BYTES='+str(sum(map(len,args))))
     print('LIVE_MANIFEST_ARGUMENT_COUNT='+str(len(args)))
-    print('ACTUAL_MANIFEST_ARGUMENT_ENVELOPE_PASS; NO_NEW_ALLOCATION; NO_VOLUME_WRITES')
+    old=('python3','-B','-c',first_source(),*args)
+    if command_size(old)<=65536:
+        raise ValueError('actual prior oversized command not reproduced')
+    import secrets
+    nonce=secrets.token_hex(12)
+    # Execute the exact staging commands on the free runner against real
+    # authenticated bytes. Final command checks the real manifest, not Android.
+    verifier=common_source()+ 'MANIFEST_SHA='+repr(MANIFEST_SHA)+'\nSAMPLE='+repr(SAMPLE)+'\n'+inspect.getsource(pins)+'\nprint(len(pins(decode_payload(sys.argv[1:],2097152))))'
+    commands,final=staged_commands(verifier,args,nonce)
+    live_commands,live_final=staged_commands(first_source(),args,nonce)
+    assert commands==live_commands
+    for i,cmd in enumerate(commands):
+        result=subprocess.check_output(cmd,text=True,timeout=15)
+        if result.strip()!='STAGED_PART='+str(i):
+            raise ValueError('actual manifest stage failed')
+    if subprocess.check_output(final,text=True,timeout=15).strip()!='1239':
+        raise ValueError('actual manifest staged verification failed')
+    print('REPRODUCED_OLD_FULL_CMD_BYTES='+str(command_size(old)))
+    print('STAGED_MANIFEST_PARTS='+str(len(commands)))
+    print('MAX_NEW_FULL_CMD_BYTES='+str(max(map(command_size,[*live_commands,live_final]))))
+    print('ACTUAL_MANIFEST_STAGED_ROUNDTRIP_PASS; NO_NEW_ALLOCATION; NO_VOLUME_WRITES')
 
 
 def selftest():
@@ -277,6 +410,8 @@ def selftest():
     raw=b'public manifest fixture'*1000
     args=encode_payload(raw,CAP)
     assert decode_payload(args,CAP)==raw
+    reject(lambda:checked_command(('python3','x'*65536)))
+    assert command_size(('é',))==3
     reject(lambda:decode_payload([str(len(raw)-1),*args[1:]],CAP))
     reject(lambda:decode_payload([args[0],'0'*64,*args[2:]],CAP))
     reject(lambda:decode_payload([*args,'AAAA'],CAP))
@@ -315,7 +450,7 @@ def selftest():
                 p=Receipts(1,report=lambda *a,**k:None)
                 p.feed(''.join(json.dumps(x)+'\n' for x in rows));p.finish(0)
             reject(invalid)
-    print('PASS: bounded no-stdin transport, split receipt streaming, skipped/regressing/failed receipt rejection and real guest2 subprocess archive recovery; local only')
+    print('PASS: bounded staged no-stdin transport, full-command byte guard, split receipt streaming, skipped/regressing/failed receipt rejection and real guest2 subprocess archive recovery; local only')
 
 
 if __name__=='__main__':
