@@ -1,0 +1,39 @@
+name: Andarium Red - actual source preparation input qualification
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-debian-source-preparation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  inputs:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: readiness
+      - uses: actions/checkout@v4
+        with:
+          ref: 9c8ef6179fc2eac39b206f6afdd2beff350aa999
+          persist-credentials: false
+          fetch-depth: 1
+          path: producer
+      - name: Verify original producer unchanged
+        working-directory: readiness
+        run: git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+      - name: Resolve disposable Debian Bookworm base and qualify actual build inputs
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 debian:bookworm
+          docker image inspect debian:bookworm --format '{{json .RepoDigests}}'
+          image="$(docker image inspect debian:bookworm --format '{{.Id}}')"
+          docker run --rm --platform linux/amd64 --env ANDARIUM_DISPOSABLE_CI=1 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/qualification" \
+            "$image" bash /qualification/readiness/tools/qualify_debian_source_inputs.sh
