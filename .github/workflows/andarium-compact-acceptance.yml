@@ -2,7 +2,7 @@ name: Andarium Red - read-only final compact acceptance
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['docs/modal-compact-retry-final-dashboard.json']
+    paths: ['docs/modal-compact-third-final-dashboard.json']
 permissions:
   contents: read
   actions: read

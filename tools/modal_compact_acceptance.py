@@ -24,7 +24,7 @@ from modal_isolated_prepare import verify_recovery_receipts
 
 PREPARATION='.github/workflows/andarium-compact-preparation-once.yml'
 ACCEPTANCE='.github/workflows/andarium-compact-acceptance.yml'
-ATTESTATION='docs/modal-compact-retry-final-dashboard.json'
+ATTESTATION='docs/modal-compact-third-final-dashboard.json'
 COMPACT_CAP=224*MIB
 PINS_KEYS={'source','generation','attempt_sha256','result_sha256'}
 SCOPE_KEYS={'source','generation','volume_id','writer_id','capacity','window',
@@ -132,7 +132,7 @@ def preparation(run_id,source,ident,seal,size,read,deadline,*,fetch=github_read)
     if plan.storage_used!=dash['storage_upper_bytes'] or plan.egress_used!=dash['egress_upper_bytes'] or times[0]<utc(scope['window']['admitted_utc']) or completed>=expires:
         raise ValueError('compact admitted window differs')
     initial=number(scope['initial_meter_usd']);reserve=number(scope['compute_reserve_usd'])
-    if not 0<reserve<=Decimal('1.5') or max(initial,Decimal('2.00932453'))+Decimal(16)>30:
+    if not 0<reserve<=Decimal('1.5') or max(initial,Decimal('2.05932453'))+Decimal(19)>30:
         raise ValueError('invalid admitted spending')
     evidence={'source':source,'attempt_sha256':pins['attempt_sha256'],'result_sha256':pins['result_sha256']}
     for key,cap in (('attempt',4096),('result',8192)):
@@ -202,7 +202,7 @@ def inspect_acceptance(root,env):
     from modal_compact_launcher import HISTORICAL,CONSUMED
     from modal_prepare_once import verify_idle
     from modal_vm_qualification import inspect_provider,VOLUME
-    from modal_compact_provider import check_compact_reservation,compute_reserve,verify_consumed_source,verify_failed_attempt
+    from modal_compact_provider import check_compact_reservation,compute_reserve,verify_consumed_source,verify_failed_attempts
     from modal_existing_input_evidence import read_bounded
     from time import monotonic
     import importlib.metadata
@@ -231,7 +231,7 @@ def inspect_acceptance(root,env):
     inspect_provider(modal);verify_idle()
     vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False);vol.hydrate()
     if vol.object_id!=REVIEWED_VOLUME_ID:raise ValueError('Volume differs')
-    verify_failed_attempt(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
+    verify_failed_attempts(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
     # Read exactly the candidate's immutable result and manifest, no large
     # payload transfer. The original run proved full independent readback.
     raw=read_bounded(vol,control(GEN)+'result.json',8192)

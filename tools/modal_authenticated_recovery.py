@@ -56,9 +56,9 @@ def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,
     and a bounded reader of the exact retained candidate receipts. This is
     not full payload readback or a substitute for fresh restore authorization.
     """
-    if generation=='layer-compact-dedup-20261204-preparation-once':
+    if generation in ('layer-compact-dedup-20261204-preparation-once','layer-compact-dedup-20261204-preparation-retry-once'):
         raise ValueError('consumed failed compact preparation is ineligible for recovery')
-    if generation=='layer-compact-dedup-20261204-preparation-retry-once':
+    if generation=='layer-compact-dedup-20261204-preparation-third-once':
         from modal_compact_acceptance import authenticate_compact
         return authenticate_compact(run_id,source,generation,ident,seal,size,read_receipt,deadline,
             acceptance_run=acceptance_run,acceptance_source=acceptance_source,compact_cap=compact_cap,fetch=fetch)

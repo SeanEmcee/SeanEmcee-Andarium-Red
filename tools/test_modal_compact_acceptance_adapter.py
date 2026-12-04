@@ -82,7 +82,7 @@ def main():
             stack.enter_context(patch.object(original,'verify_idle'))
             stack.enter_context(patch.object(provider,'compute_reserve',return_value=rate))
             spending=stack.enter_context(patch.object(provider,'check_compact_reservation'))
-            failed=stack.enter_context(patch.object(provider,'verify_failed_attempt'))
+            failed=stack.enter_context(patch.object(provider,'verify_failed_attempts'))
             prep=stack.enter_context(patch.object(a,'preparation',return_value=(evidence,scope,plan,finished)))
             reader=stack.enter_context(patch.object(retained,'read_bounded',side_effect=read))
             emit=stack.enter_context(patch('builtins.print'))

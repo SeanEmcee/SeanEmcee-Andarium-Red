@@ -16,7 +16,7 @@ from modal_writable_push_route import push_delta
 
 BASE='ee67b5c89048eec2336b6a4be4bc7e68be23999d'
 OWNER='SeanEmcee'
-DECISION='docs/modal-compact-retry-activation-decision.json'
+DECISION='docs/modal-compact-third-activation-decision.json'
 WORKFLOW='andarium-compact-conditional-admission-review.yml'
 STEP='Test conditional admission and authenticate prior review evidence'
 MARKERS=('COMPACT_CONDITIONAL_ADMISSION_GATES_PASS; NO_PROVIDER_ACCESS',
@@ -68,10 +68,41 @@ EXTRA=(
 )
 REVIEWED_RETRY='9b326a76ea12a9baa38b5f7bd6fb3a50751904d9'
 PRIOR=(*PRIOR,(47440340672,145416126307,REVIEWED_RETRY,WORKFLOW,STEP,MARKERS))
-# Only the stale historical review guard and its exact source-candidate
-# successor binding may change after the already qualified retry integration.
-DELTA={'M\t.github/workflows/andarium-readonly-runtime-evidence.yml',
+THIRD_BASE='9387c72cfbd5e78488e5f84ac5ded6d23334c99b'
+PRIOR=(*PRIOR,
+    (47443692603,145427628299,'be1a7b0577c7b8372fc6880e5d54ca8994c6a115',WORKFLOW,STEP,MARKERS),
+    (47444948098,145431899060,'b279b7cc55e5a90cea04b70fba7c45b740b80686',
+     'andarium-offline-host-manifest-review.yml',
+     'Reproduce actual missing fd alias and verify confined manifest stream',
+     ('ACTUAL_CHROOT_NO_DEV_FD_MANIFEST_REPRODUCTION_AND_FIX_PASS; NO_PROVIDER_ACCESS',)),
+)
+EXTRA=(*EXTRA,
+    (47445377424,145433369284,THIRD_BASE,
+     '.github/workflows/andarium-source-prep-admission-evidence.yml','evidence',
+     (('Read authenticated billing breakdown and exact SDK capabilities',
+       ('ORIGINAL_FAILED_COMPACT_RECEIPT_AND_TERMINATION_REVERIFIED',
+        'FAILED_RETRY_RESULT_ABSENT','FAILED_RETRY_MANIFEST_ABSENT',
+        'FAILED_RETRY_TERMINATED=sb-01M91N47TMDDPF12HEHXAZ0N9W STATUS=137',
+        'CONSUMED_RETRY_ATTEMPT_SHA256=52fcec8b1e2afa18f44cba4586d3e2711f8506cce5a0a90896808787641060fe',
+        'THIRD_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=21.05932453 COMPUTE_RESERVE_USD=1.33603200',
+        'BOTH_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
+)
+DELTA={'M\ttools/modal_compact_completion.py',
+       'M\ttools/modal_compact_provider.py',
+       'M\ttools/modal_compact_execution.py',
+       'M\ttools/modal_compact_launcher.py',
+       'M\ttools/modal_compact_acceptance.py',
+       'M\ttools/modal_authenticated_recovery.py',
+       'M\t.github/workflows/andarium-compact-preparation-once.yml',
+       'M\t.github/workflows/andarium-compact-acceptance.yml',
        'M\ttools/modal_compact_conditional_admission.py',
+       'M\ttools/test_modal_compact_provider.py',
+       'M\ttools/test_modal_compact_conditional_admission.py',
+       'M\ttools/test_modal_compact_acceptance_adapter.py',
+       'M\t.github/workflows/andarium-compact-launcher-review.yml',
+       'M\t.github/workflows/andarium-compact-provider.yml',
+       'M\t.github/workflows/andarium-compact-acceptance-review.yml',
+       'M\t.github/workflows/andarium-readonly-runtime-evidence.yml',
        'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
 
 def authenticate_retry_evidence(deadline,fetch):
@@ -94,7 +125,7 @@ def sha(value):
 
 def candidate(root,source):
     # Production source must be the exact independently reviewed integration.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,REVIEWED_RETRY]:
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,THIRD_BASE]:
         raise ValueError('activation candidate is not the exact reviewed successor')
     verify_consumed_source(root,source)
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
@@ -118,7 +149,7 @@ def strict_json(raw):
 def clean(root):
     if git(root,'status','--porcelain','--untracked-files=all'):
         raise ValueError('conditional admission checkout is not clean')
-    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json'):
+    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json'):
         path=root/name
         if path.exists() or path.is_symlink():
             raise ValueError('competing authorization or premature acceptance')

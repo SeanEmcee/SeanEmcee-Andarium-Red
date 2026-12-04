@@ -167,15 +167,16 @@ def main():
         reject_ambiguous(lambda:check(env=e,fetch=f))
         # Retry rejects the consumed generation, and preserves both original
         # owner records byte-for-byte even under a new authorization.
-        from modal_compact_completion import CONSUMED_GEN
-        _,e,f,*_=setup(parent,approval(parent)|{'generation':CONSUMED_GEN})
-        reject(lambda:check(env=e,fetch=f))
-        checkout(candidate)
-        old=repo/provider.FAILED_RECORDS[0]
-        old.write_text('{}')
-        l.git(repo,'add','--',provider.FAILED_RECORDS[0])
-        l.git(repo,'commit','--quiet','-m','Local consumed record mutation')
-        reject(lambda:provider.verify_consumed_source(repo,l.git(repo,'rev-parse','HEAD').decode().strip()))
+        from modal_compact_completion import CONSUMED_GEN, RETRY_GEN
+        for generation in (CONSUMED_GEN,RETRY_GEN):
+            _,e,f,*_=setup(parent,approval(parent)|{'generation':generation})
+            reject(lambda:check(env=e,fetch=f))
+        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS):
+            checkout(candidate)
+            (repo/record).write_text('{}')
+            l.git(repo,'add','--',record)
+            l.git(repo,'commit','--quiet','-m','Local consumed record mutation')
+            reject(lambda:provider.verify_consumed_source(repo,l.git(repo,'rev-parse','HEAD').decode().strip()))
         stale=dash()|{'observed_utc':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()}
         _,e,f,*_=setup(parent,approval(parent,stale))
         reject(lambda:check(env=e,fetch=f))
