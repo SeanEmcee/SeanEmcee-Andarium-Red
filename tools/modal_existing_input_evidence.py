@@ -123,15 +123,19 @@ def inspect_retained_dependencies():
     receipt=json.loads(read_bounded(vol,'andarium-snapshot/snapshot_verified.json',4096))
     if created.get('image_id')!=SNAPSHOT or receipt.get('image_id')!=SNAPSHOT or receipt.get('manifest_projects_verified_before_snapshot')!=1239:
         raise ValueError('base snapshot receipt mismatch')
-    image=modal.Image.from_id(SNAPSHOT)
-    image.hydrate()
-    if image.object_id!=SNAPSHOT:
-        raise ValueError('base image identity mismatch')
-    print('ORIGINAL_SNAPSHOT_IDENTITY_PRESENT='+SNAPSHOT,flush=True)
-    mount_args=signatures.signature(modal.Volume.with_mount_options).parameters
-    if not {'read_only','sub_path'}.issubset(mount_args):
-        raise ValueError('pinned SDK mount scope unavailable')
-    print('PINNED_SDK_READ_ONLY_SCOPED_MOUNT_SUPPORTED',flush=True)
+    # Image.hydrate() is unsupported in this pinned SDK. from_id alone
+    # constructs a handle, not a live existence or remount verification.
+    # Preserve and authenticate the original receipt without allocating.
+    if receipt.get('restore_sample_verified')!='external/zlib':
+        raise ValueError('historical restore receipt mismatch')
+    print('ORIGINAL_SNAPSHOT_HISTORICAL_RECEIPT_MATCH='+SNAPSHOT,flush=True)
+    print('CURRENT_SNAPSHOT_REMOUNT_NOT_TESTED; NO_IMAGE_HYDRATION_OR_BUILD',flush=True)
+    mount_method=getattr(modal.Volume,'with_mount_options',None)
+    mount_args=signatures.signature(mount_method).parameters if callable(mount_method) else {}
+    mount_supported={'read_only','sub_path'}.issubset(mount_args)
+    print('PINNED_SDK_READ_ONLY_SCOPED_MOUNT_SUPPORTED='+str(mount_supported).upper(),flush=True)
+    # Scope capability and retained file availability are independent.
+    # Continue the read-only inventory even if a future mount is blocked.
     def entry(path):
         try:
             count=0
@@ -178,6 +182,8 @@ def inspect_retained_dependencies():
     print('KNOWN_WEBVIEW_INPUT_BYTES='+str(total),flush=True)
     print('KNOWN_WEBVIEW_EXACT_SIZE_CANDIDATES='+str(candidates),flush=True)
     print('NO_LARGE_PAYLOAD_READ; NO_CONTENT_ADMISSION; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+    if not mount_supported:
+        raise ValueError('pinned SDK read-only scoped mount unavailable; inventory recorded but launch blocked')
 
 
 def selftest():
