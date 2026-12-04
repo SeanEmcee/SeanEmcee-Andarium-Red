@@ -72,6 +72,13 @@ def inspect_only():
     if ceiling>Decimal('1.50') or gross+Decimal(7)>30 or summary.billed_cost>0:
         raise ValueError('budget gate failed')
     print('COMPUTE_ARITHMETIC_PASS_NOT_LAUNCH_ADMISSION')
+    # Read-only qualification uses a separate $1 cap and 300-second limit.
+    # This calculation does not authorize a create or prove current capacity.
+    probe=300*(8*cpu+64*ram)
+    if probe>Decimal('0.50') or gross+Decimal(7)+probe>Decimal(30):
+        raise ValueError('five-minute read-only qualification reserve unavailable')
+    print('READ_ONLY_300S_COMPUTE_RESERVE_USD='+str(probe),flush=True)
+    print('READ_ONLY_PROBE_BUDGET_ARITHMETIC_PASS_NOT_ADMISSION',flush=True)
     for method,keys in (
         ('snapshot_directory',('path','timeout','ttl')),
         ('mount_image',('path','image')),
