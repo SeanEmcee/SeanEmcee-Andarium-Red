@@ -156,6 +156,7 @@ class CompactTransaction:
         if importlib.metadata.version('modal')!='1.6.4':
             raise ValueError('reviewed Modal SDK drift')
         self.modal=modal;self.plan=plan;self.source=source;self.evidence=evidence
+        self.source_root=Path(root).resolve(strict=True)
         self.duration=duration;self.deadline=deadline
         self.state='reviewed';self.writer_id=None
         self.workspace=modal.Workspace.from_context();self.workspace.hydrate()
@@ -294,3 +295,60 @@ class CompactTransaction:
             deadline=self.deadline,store=reader,read_control=reader.read_control,write_control=write,
             terminated=self.terminated,check_spending=self.check_spending,reconcile=reconcile_once)
         return pins_out
+
+
+def execute_bound(tx,budget):
+    """One reviewed guest command and termination before compact completion.
+
+    No allocation here. The mandatory runtime lock remains in force. Future
+    controller must prove the bound writer's provider configuration and use
+    the external hard deadline. No binary export or second VM.
+    """
+    require_runtime_qualification()
+    if type(tx) is not CompactTransaction or tx.state!='bound':
+        raise ValueError('exact single bound compact writer required')
+    from modal_compact_execution import source_bundle,stage_and_execute
+    from modal_compact_runtime import PhaseBudget
+    if type(budget) is not PhaseBudget:
+        raise ValueError('exact compact phase reservation required')
+    tx.state='executing'
+    sb=None
+    try:
+        tx.check_spending()
+        budget.cutoff(tx.deadline)
+        sb=tx.modal.Sandbox.from_id(tx.writer_id)
+        if sb.object_id!=tx.writer_id or sb.poll() is not None or [x.object_id for x in tx.modal.Sandbox.list()]!=[tx.writer_id]:
+            raise ValueError('exact active compact writer required')
+        # Confirm all staged source bytes are from the exact reviewed
+        # authorization commit. No local untracked replacements.
+        files=source_bundle(tx.source_root/'tools')
+        for name,raw in files.items():
+            remaining(tx.deadline)
+            pinned=subprocess.check_output(['git','-C',str(tx.source_root),'show',
+                                            tx.source+':tools/'+name],timeout=15)
+            if raw!=pinned:
+                raise ValueError('reviewed source changed: '+name)
+        result=stage_and_execute(sb,files,source=tx.source,plan=tx.plan,
+            evidence=tx.evidence,duration=tx.duration,estimate=tx.estimate,
+            budget=budget,deadline=tx.deadline)
+        remaining(tx.deadline)
+    except BaseException:
+        tx.state='failed'
+        try:
+            if sb is not None and sb.poll() is None:
+                sb.terminate(wait=True)
+        finally:
+            tx.reconcile()
+        raise
+    try:
+        if sb.poll() is None:
+            sb.terminate(wait=True)
+        if tx.terminated() is not True:
+            raise ValueError('compact writer termination unverified')
+        remaining(tx.deadline)
+    except BaseException:
+        tx.state='failed'
+        tx.reconcile()
+        raise
+    tx.state='bound'
+    return tx.finish(result)

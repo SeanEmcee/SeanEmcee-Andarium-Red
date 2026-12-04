@@ -1,0 +1,127 @@
+"""New exact compact command and pinned SDK contract; no provider calls."""
+from datetime import datetime,timezone
+from decimal import Decimal
+import hashlib
+import importlib.metadata
+import inspect
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from time import monotonic
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+import modal_compact_execution as e
+import modal_compact_provider as provider
+import modal_prepare_once as original
+from modal_compact_completion import attempt_receipt,control
+from modal_compact_runtime import PhaseBudget
+from modal_compact_topology import CompactCapacity,GIB
+from modal_checkpoint_transport import PINS
+from modal_dependency_ingress import encode
+
+SOURCE='d'*40
+PLAN=CompactCapacity(8*1024**2,146*GIB,0,0,0)
+RATE=Decimal('1.33603200')
+BUDGET=PhaseBudget(90,20,90)
+IDENT=PINS|{'phase':'source-prepared','prepared_source_sha256':'a'*64,
+    'kernel_sha256':e.KERNEL_SHA,'toolchain_sha256':'b'*64}
+ROOT=Path(__file__).resolve().parent
+
+def dashboard():
+    return {'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
+      'storage_upper_bytes':PLAN.storage_used,'egress_upper_bytes':0,
+      'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
+      'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+
+def reject(fn,kind=ValueError):
+    try:fn()
+    except kind:return
+    raise AssertionError('unsafe command accepted')
+
+def sdk():
+    import modal
+    assert importlib.metadata.version('modal')=='1.6.4'
+    contracts=[
+        (modal.Sandbox.create,{'app','image','name','runtime','cpu','memory','timeout','block_network','volumes','secrets'}),
+        (modal.Sandbox.exec,{'timeout','text'}),
+        (modal.Sandbox.mount_image,{'self'}),
+        (modal.Sandbox.terminate,{'wait'}),
+        (modal.Sandbox.poll,{'self'}),
+        (modal.Volume.from_name,{'environment_name','create_if_missing'}),
+        (modal.Volume.with_mount_options,{'read_only','sub_path'}),
+        (modal.Volume.read_file,{'path'}),
+        (modal.Volume.batch_upload,{'force'}),
+    ]
+    for fn,required in contracts:
+        actual=set(inspect.signature(fn).parameters)
+        assert required<=actual,(fn.__name__,required-actual)
+    assert hasattr(modal.Sandbox,'filesystem')
+    # The public configuration call on a lazy handle must remain local.
+    # Network namespace has no external interfaces; no hydration requested.
+    handle=modal.Volume.from_name('andarium-red-cache',environment_name='main',create_if_missing=False)
+    assert isinstance(handle.with_mount_options(read_only=False,sub_path='/'),modal.Volume)
+    print('PINNED_MODAL_1_6_4_OFFLINE_SDK_CONTRACT_PASS; NO_PROVIDER_ACCESS',flush=True)
+
+def command_protocol():
+    files=e.source_bundle(ROOT)
+    expected=e.seals(files)
+    assert e.GEN==provider.GEN
+    evidence=dashboard()
+    raw=e.request(SOURCE,PLAN,evidence,1200,RATE,BUDGET,1000,files)
+    digest=hashlib.sha256(raw).hexdigest()
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td).resolve();tools=root/'tools';tools.mkdir();vol=root/'volume';vol.mkdir()
+        for name,data in files.items():(tools/name).write_bytes(data)
+        attempt=vol/control(e.GEN)/'attempt.json'
+        attempt.parent.mkdir(parents=True)
+        attempt.write_bytes(attempt_receipt(SOURCE,e.GEN,8*GIB,PLAN,1200,RATE))
+        plan,budget,deadline,doc=e.checked_request(raw,digest,tools,vol)
+        assert plan==PLAN and budget==BUDGET and doc['sources']==expected
+        assert 0<deadline-monotonic()<=1000
+        reject(lambda:e.checked_request(raw,'0'*64,tools,vol))
+        reject(lambda:e.request(SOURCE,PLAN,evidence,1200,RATE,BUDGET,600,files))
+        entry=tools/e.ENTRY
+        entry.write_bytes(files[e.ENTRY]+b'\n')
+        reject(lambda:e.checked_request(raw,digest,tools,vol))
+        entry.write_bytes(files[e.ENTRY])
+        attempt.write_bytes(b'tampered')
+        reject(lambda:e.checked_request(raw,digest,tools,vol))
+        # Import the actual isolated delivery bundle, without repository
+        # source on sys.path. No local guest writes or original preparation.
+        subprocess.run([sys.executable,'-I','-B','-c',
+            'import sys;sys.path.insert(0,sys.argv[1]);import modal_compact_entry,modal_compact_guest,modal_compact_execution',str(tools)],
+            check=True,timeout=20)
+    result={'request_sha256':digest,'identity':IDENT,'manifest_sha256':'c'*64,'encoded_bytes':123}
+    line='COMPACT_LOCAL_RESULT='+encode(result).decode().strip()
+    assert e.result_from_output(line,PLAN,digest)['encoded_bytes']==123
+    reject(lambda:e.result_from_output(line+'\n'+line,PLAN,digest))
+    reject(lambda:e.result_from_output(line,PLAN,'0'*64))
+    reject(lambda:e.result_from_output('COMPACT_LOCAL_RESULT='+encode(result|{'encoded_bytes':True}).decode().strip(),PLAN,digest))
+    copied={};commands=[]
+    def copy(p,path):copied[path]=p.read_bytes()
+    def text_exec(sb,args,end,cap=1024**2):
+        commands.append((args,end,cap))
+        if args[0]=='sha256sum':
+            return hashlib.sha256(copied[args[1]]).hexdigest()+'  '+args[1]+'\n'
+        assert args[:3]==['python3','-B',str(e.TOOLS/e.ENTRY)]
+        doc=json.loads(args[3]);assert hashlib.sha256(args[3].encode()).hexdigest()==args[4]
+        assert 0<doc['seconds']<=1200
+        return 'COMPACT_LOCAL_RESULT='+encode(result|{'request_sha256':args[4]}).decode().strip()
+    sb=NS(filesystem=NS(copy_from_local=copy))
+    end=monotonic()+1100
+    with patch.object(original,'text_exec',side_effect=text_exec):
+        out=e.stage_and_execute(sb,files,source=SOURCE,plan=PLAN,evidence=evidence,
+            duration=1200,estimate=RATE,budget=BUDGET,deadline=end)
+    assert out['encoded_bytes']==123
+    assert len(copied)==len(e.NAMES) and len(commands)==len(e.NAMES)+1
+    assert commands[-1][1]==end-BUDGET.independent_seconds and commands[-1][2]==e.OUTPUT_CAP
+    # Actual provider entry remains locked; no bound writer required.
+    reject(lambda:provider.execute_bound(None,BUDGET))
+    print('EXACT_COMPACT_GUEST_SOURCE_REQUEST_RESULT_AND_DEADLINE_PASS; RUNTIME_LOCK_PRESERVED',flush=True)
+
+if __name__=='__main__':
+    sdk()
+    command_protocol()

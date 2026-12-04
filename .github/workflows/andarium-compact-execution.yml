@@ -1,0 +1,40 @@
+name: Andarium Red - pinned SDK and exact compact guest command
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-execution.yml','tools/test_modal_compact_execution.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify published SDK wheel identity
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/andarium-sdk"
+          "$RUNNER_TEMP/andarium-sdk/bin/python" -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          "$RUNNER_TEMP/andarium-sdk/bin/python" -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Protect accepted source and exercise real SDK offline
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code b32583c3ea540d177a9df4b838b60dbcf6ac1d1c HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_prepare_guest.py tools/modal_compact_guest.py tools/modal_compact_completion.py tools/modal_compact_runtime.py tools/modal_compact_topology.py tools/modal_compact_layer.py tools/modal_isolated_prepare.py tools/modal_authenticated_recovery.py tools/modal_next_preparation_admission.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          test ! -e docs/modal-compact-next-authorization.json
+          python -m py_compile tools/modal_compact_execution.py tools/modal_compact_entry.py tools/modal_compact_provider.py tools/test_modal_compact_execution.py
+          mkdir "$RUNNER_TEMP/andarium-offline-home"
+          timeout 100s sudo unshare --net -- env -i HOME="$RUNNER_TEMP/andarium-offline-home" PATH=/usr/bin:/bin "$RUNNER_TEMP/andarium-sdk/bin/python" -B "$PWD/tools/test_modal_compact_execution.py"
