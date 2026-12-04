@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import subprocess
 import shutil
+import signal
 import tempfile
 import sys
 from time import monotonic
@@ -40,6 +41,7 @@ EGRESS_CAP=4*SIZE+GIB
 TIMEOUT=1800
 CREDIT=Decimal('3')
 TOOLS_CAP=4*1024**2
+STORAGE_RESERVE=REMOTE_CAP+PROBE_BYTES+2*GIB
 
 
 def remaining(end):
@@ -53,7 +55,7 @@ def admission(evidence,seconds):
     # Existing evidence-expiry contract is retained, including the complete
     # reviewed window. Never fabricate a fresh observation.
     owner_gate(evidence,monotonic()+seconds)
-    if evidence['storage_upper_bytes']+REMOTE_CAP+PROBE_BYTES+2*GIB>evidence['storage_allowance_bytes']:
+    if evidence['storage_upper_bytes']+STORAGE_RESERVE>evidence['storage_allowance_bytes']:
         raise ValueError('changed-layer storage reserve unavailable')
     if evidence['egress_upper_bytes']+EGRESS_CAP>evidence['egress_allowance_bytes']:
         raise ValueError('changed-layer egress reserve unavailable')
@@ -79,6 +81,78 @@ def bill(w,initial=None):
     if initial is not None and (m<initial or m-initial>CREDIT):
         raise ValueError('actual gross meter outside authorization')
     return m
+
+
+def spending_reservation(evidence,rates):
+    """Conservative full-window exposure, including potentially unmetered CPU.
+
+    Compute credits do not pay for storage or egress. Require documented
+    included allowances to cover the entire reserved footprint, including
+    incomplete publication. Reject paid overage even if compute credits remain.
+    """
+    cpu,ram=rates_per_second(rates)
+    estimate=TIMEOUT*(8*cpu+64*ram)
+    if estimate>CREDIT/2:
+        raise ValueError('worst-case compute exceeds half of authorization')
+    exposures=[]
+    for kind,quantity,rate_key in (
+            ('storage',STORAGE_RESERVE,'volume_storage_gib_month_cost'),
+            ('egress',EGRESS_CAP,'egress_gib_cost')):
+        rate=rates.get(rate_key)
+        if type(rate) is not Decimal or not rate.is_finite() or rate<=0:
+            raise ValueError('missing authenticated ancillary rate: '+rate_key)
+        used=evidence.get(kind+'_upper_bytes')
+        allowance=evidence.get(kind+'_allowance_bytes')
+        if (type(used) is not int or used<0 or type(allowance) is not int or
+            allowance!=1024*GIB):
+            raise ValueError('missing reviewed included allowance: '+kind)
+        excess=max(0,used+quantity-allowance)
+        # Full-month storage bound (not a prorated guess); egress per GiB.
+        exposure=Decimal(excess)/GIB*rate
+        if excess or exposure!=0:
+            raise ValueError('paid ancillary exposure not authorized: '+kind)
+        exposures.append(exposure)
+    return estimate+sum(exposures,Decimal(0))
+
+
+def check_reservation(w,initial,reserved):
+    """Retain the full conservative ceiling until final observed reconciliation.
+
+    Never credit elapsed time against an eventually consistent meter. This
+    deliberately double-reserves already-metered compute if attribution is
+    unavailable; it cannot grant additional spending authority.
+    """
+    if (type(initial) is not Decimal or not initial.is_finite() or initial<0 or
+        type(reserved) is not Decimal or not reserved.is_finite() or
+        not 0<reserved<=CREDIT/2):
+        raise ValueError('invalid combined spending reservation')
+    current=bill(w,initial)
+    if current-initial+reserved>CREDIT:
+        raise ValueError('observed expenditure plus reserved exposure exceeds attempt cap')
+    if max(current,Decimal('1.61507752'))+Decimal(7)+reserved>Decimal(30):
+        raise ValueError('combined reservation exceeds conservative monthly cap')
+    return current
+
+
+def reconcile_attempt(modal,w,initial,reserved):
+    """Read-only final observation, even after a marker/create/producer error.
+
+    Billing is queried even if termination/inventory verification fails.
+    No claim of invoice settlement: delayed charges still require observation.
+    """
+    try:
+        try:
+            verify_idle()
+            if list(modal.Sandbox.list()):
+                raise ValueError('active or ambiguous sandbox inventory at reconciliation')
+        finally:
+            current=check_reservation(w,initial,reserved)
+            print('FINAL_AUTHENTICATED_METER_OBSERVED_USD='+str(current)+
+                  ' BILLED_USD=0 ATTEMPT_OBSERVED_DELTA_USD='+str(current-initial),flush=True)
+    except BaseException:
+        print('FINAL_RECONCILIATION_UNVERIFIED_OR_REJECTED; NO_RETRY_OR_RECOVERY',flush=True)
+        raise
+    print('FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE',flush=True)
 
 
 def put_once(vol,key,data,cap):
@@ -250,10 +324,20 @@ def run():
     app=inspect_provider(modal)
     verify_idle()
     initial=bill(w)
-    cpu,ram=rates_per_second(w.billing.rates())
-    estimate=TIMEOUT*(8*cpu+64*ram)
-    if estimate>CREDIT/2:
-        raise ValueError('worst-case compute exceeds half of authorization')
+    reserved=spending_reservation(evidence,w.billing.rates())
+    # The finally spans all operations after the initial reservation, even
+    # marker write/readback failure and ambiguous create with no handle.
+    try:
+        receipt_pins,end=execute_attempt(modal,w,app,evidence,initial,reserved)
+    finally:
+        reconcile_attempt(modal,w,initial,reserved)
+    remaining(end)
+    print('RECOVERY_RECEIPT_PINS='+encode(receipt_pins).decode().strip(),flush=True)
+
+
+def execute_attempt(modal,w,app,evidence,initial,reserved):
+    estimate=reserved  # ancillary paid exposure must be zero
+    check_reservation(w,initial,reserved)
     vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
     pins(read_bounded(vol,MANIFEST,CAP))
     old=json.loads(read_bounded(vol,'andarium-snapshot/snapshot_verified.json',4096))
@@ -274,7 +358,9 @@ def run():
     duration=authorized_duration(evidence,datetime.now(timezone.utc))
     admission(evidence,duration+60)
     verify_idle()
-    bill(w,initial)
+    if spending_reservation(evidence,w.billing.rates())!=reserved:
+        raise ValueError('authenticated exposure changed before attempt marker')
+    check_reservation(w,initial,reserved)
     admission(evidence,duration+60)
     # Marker is written before create; no automatic retry on any failure.
     attempt_raw=encode({'source':os.environ['GITHUB_SHA'],
@@ -282,7 +368,9 @@ def run():
              'layer_bytes':SIZE,'generation':GEN,'compute_ceiling_usd':str(estimate)})
     put_once(vol,CONTROL+'attempt.json',attempt_raw,4096)
     verify_idle()
-    bill(w,initial)
+    if spending_reservation(evidence,w.billing.rates())!=reserved:
+        raise ValueError('authenticated exposure changed before allocation')
+    check_reservation(w,initial,reserved)
     admission(evidence,duration+30)
     print('SINGLE_PREPARATION_ADMISSION_PASS compute_ceiling='+str(estimate)+' provider_timeout='+str(duration),flush=True)
     sb=None
@@ -303,6 +391,7 @@ def run():
         t=monotonic()
         sample=b''.join(binary_exec(sb,['head','-c',str(PROBE_BYTES),'/dev/urandom'],end,PROBE_BYTES))
         guest_rate=PROBE_BYTES/max(.001,monotonic()-t)
+        check_reservation(w,initial,reserved)
         remaining(end)
         t=monotonic()
         with vol.batch_upload(force=False) as b:
@@ -321,7 +410,7 @@ def run():
         publish_seconds=sum((SIZE+r-1)//r for r in (*rates,rates[2]))+120
         print('ACTUAL_RUNTIME_RATES_BPS='+json.dumps(rates)+' PUBLISH_RESERVATION_SECONDS='+str(publish_seconds),flush=True)
         preparation_window(end,publish_seconds)
-        bill(w,initial)
+        check_reservation(w,initial,reserved)
         phase_end,seconds=preparation_window(end,publish_seconds)
         prepared=text_exec(sb,['python3','-B','/andarium-tools/modal_prepare_guest.py','prepare',
                               '--seconds',str(seconds)],phase_end,8*1024**2)
@@ -333,6 +422,7 @@ def run():
         ident=json.loads(lines[0]); identity(ident)
         if ident.get('phase')!='source-prepared':
             raise ValueError('wrong prepared phase')
+        check_reservation(w,initial,reserved)
         # Export only the detached fixed layer, never the full Android tree.
         # Store locally first so full digest is verified before remote manifest.
         with tempfile.TemporaryDirectory(prefix='andarium-layer-') as tmp:
@@ -347,6 +437,7 @@ def run():
             sb.terminate(wait=True)
             if sb.poll() is None: raise RuntimeError('termination unverified')
             print('SINGLE_PREPARATION_VM_TERMINATED',flush=True)
+            check_reservation(w,initial,reserved)
             store=DeadlineStore(CappedStore(vol),end)
             with p.open('rb') as f:
                 seal=publish(store,GEN,ident,f,SIZE,REMOTE_CAP)
@@ -357,6 +448,7 @@ def run():
                 total+=len(block); full.update(block)
             if total!=SIZE or full.hexdigest()!=ident['prepared_source_sha256']:
                 raise ValueError('independent persistent layer readback mismatch')
+            check_reservation(w,initial,reserved)
             complete_publication(vol,w,initial,ident,seal,total,end)
             # Pin both independently read-back receipts in the successful
             # Actions job log. Candidate storage is not the source of trust.
@@ -366,9 +458,9 @@ def run():
             if result_raw!=expected:
                 raise ValueError('completion evidence changed after publication')
             remaining(end)
-            print('RECOVERY_RECEIPT_PINS='+encode({'source':os.environ['GITHUB_SHA'],
+            return {'source':os.environ['GITHUB_SHA'],
                 'generation':GEN,'attempt_sha256':hashlib.sha256(attempt_raw).hexdigest(),
-                'result_sha256':hashlib.sha256(result_raw).hexdigest()}).decode().strip(),flush=True)
+                'result_sha256':hashlib.sha256(result_raw).hexdigest()},end
     finally:
         if sb is not None and sb.poll() is None:
             sb.terminate(wait=True)
@@ -380,4 +472,9 @@ def run():
 if __name__=='__main__':
     if sys.argv[1:]!=['--next-once']:
         raise SystemExit('new explicit single-use workflow admission required; old approvals consumed')
+    # GNU timeout sends TERM before its hard kill. Unwind through cleanup
+    # and reconciliation when possible; hard termination remains unverified.
+    def interrupted(signum,frame):
+        raise SystemExit('preparation interrupted; reconciliation required')
+    signal.signal(signal.SIGTERM,interrupted)
     run()

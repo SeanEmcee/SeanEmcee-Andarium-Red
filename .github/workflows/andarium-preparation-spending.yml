@@ -1,0 +1,28 @@
+name: Andarium Red - combined spending and failure reconciliation regression
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-preparation-spending.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve accepted source and qualify combined spending without provider access
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 9a7fb61673dfb573f7940989fc5feb1144753c34 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_next_preparation_admission.py tools/modal_prepare_guest.py tools/modal_changed_layer.py tools/modal_isolated_prepare.py tools/modal_offline_producer.py tools/modal_authenticated_recovery.py tools/modal_checkpoint_transport.py tools/test_modal_preparation_completion.py tools/test_modal_preparation_deadlines.py tools/test_modal_layer_recovery_eligibility.py tools/test_modal_authenticated_recovery.py tools/test_modal_next_preparation_admission.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_prepare_once.py tools/test_modal_preparation_spending.py
+          timeout 90s python3 -B tools/test_modal_preparation_spending.py
