@@ -30,8 +30,11 @@ from modal_checkpoint_transport import (PINS, CHUNK, MANIFEST_CAP, prefix, ident
 from modal_checkpoint_transaction import DeadlineStore
 from modal_prepare_guest import SIZE, IMAGE
 
-GEN='layer-20261204-preparation-once'
-CONTROL='andarium-qualification/20261204-preparation-once/'
+GEN='layer-20261204-preparation-corrected-once'
+CONTROL='andarium-qualification/20261204-preparation-corrected-once/'
+PRIOR_CONTROL='andarium-qualification/20261204-preparation-once/'
+PRIOR_VM='sb-01M8ZNNGTW1WK8Y5J4RFR9Q2PD'
+PRIOR_SOURCE='3e5134a380387770a96901096a14424602a385fb'
 PROBE_BYTES=16*1024**2
 GIB=1024**3
 REMOTE_CAP=SIZE+MANIFEST_CAP+4096*((SIZE+CHUNK-1)//CHUNK+2)
@@ -226,6 +229,13 @@ def run(evidence):
     verify_receipts(lambda key,limit:read_bounded(vol,ROOT+key,limit))
     if hashlib.sha256(read_bounded(vol,ROOT_PREFIX+'manifest.json',1024**2)).hexdigest()!=ROOT_SEAL:
         raise ValueError('retained root receipt mismatch')
+    prior=json.loads(read_bounded(vol,PRIOR_CONTROL+'attempt.json',4096))
+    if prior.get('source')!=PRIOR_SOURCE or prior.get('snapshot')!=SNAPSHOT:
+        raise ValueError('prior immutable attempt receipt mismatch')
+    prior_vm=modal.Sandbox.from_id(PRIOR_VM)
+    if prior_vm.poll()!=137:
+        raise ValueError('prior termination evidence changed')
+    print('PRIOR_ATTEMPT_PRESERVED_AND_TERMINATED',flush=True)
     absent(vol,CONTROL)
     absent(vol,prefix(GEN))
     root=modal.Image.from_id(ROOT_IMAGE)
@@ -245,7 +255,7 @@ def run(evidence):
     end=monotonic()+duration
     try:
         sb=modal.Sandbox.create('sleep','infinity',app=app,image=root,
-             name='andarium-preparation-20261204-once',cpu=(8,8),memory=(65536,65536),
+             name='andarium-preparation-20261204-corrected-once',cpu=(8,8),memory=(65536,65536),
              runtime='vm',timeout=duration,block_network=True,
              volumes={'/retained':vol.with_mount_options(read_only=True)},secrets=[])
         print('SINGLE_PREPARATION_VM_ID='+sb.object_id,flush=True)
