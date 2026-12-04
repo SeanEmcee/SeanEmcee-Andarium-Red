@@ -142,6 +142,7 @@ def text_exec(sb,args,end,cap=1024**2):
         print('GUEST_COMMAND_EXIT='+str(code),flush=True)
         print(output,flush=True)
         raise RuntimeError('guest command failed with exit '+str(code))
+    remaining(end)
     return output
 
 
@@ -157,6 +158,18 @@ def binary_exec(sb,args,end,size):
             yield b
     if p.wait()!=0 or n!=size:
         raise ValueError('guest binary stream incomplete')
+    remaining(end)
+
+
+def preparation_window(end,publish_seconds):
+    """Reserve publication time on the controller's original absolute clock."""
+    if type(publish_seconds) is not int or publish_seconds<=0:
+        raise ValueError('invalid publication time reservation')
+    phase_end=end-publish_seconds
+    seconds=remaining(phase_end)
+    if seconds<600:
+        raise ValueError('measured persistence rate leaves inadequate preparation time')
+    return phase_end,seconds
 
 
 class Stream(io.RawIOBase):
@@ -278,17 +291,20 @@ def run(evidence):
         print('SINGLE_PREPARATION_VM_ID='+sb.object_id,flush=True)
         sb.mount_image('/base-source',snapshot)
         stage_tools(sb,end)
+        preflight_end=min(end,monotonic()+240)
         print(text_exec(sb,['python3','-B','/andarium-tools/modal_prepare_guest.py','preflight',
-                           '--seconds',str(min(240,remaining(end)))],end),flush=True)
+                           '--seconds',str(remaining(preflight_end))],preflight_end),flush=True)
         # Actual new runtime throughput probe, not a repeat of any prior
         # dependency transfer or separate recovery VM. All output bytes bounded.
         t=monotonic()
         sample=b''.join(binary_exec(sb,['head','-c',str(PROBE_BYTES),'/dev/urandom'],end,PROBE_BYTES))
         guest_rate=PROBE_BYTES/max(.001,monotonic()-t)
+        remaining(end)
         t=monotonic()
         with vol.batch_upload(force=False) as b:
             b.put_file(io.BytesIO(sample),'/'+CONTROL+'rate-probe.bin')
         upload_rate=PROBE_BYTES/max(.001,monotonic()-t)
+        remaining(end)
         t=monotonic()
         if read_bounded(vol,CONTROL+'rate-probe.bin',PROBE_BYTES)!=sample:
             raise ValueError('actual persistence rate probe readback differs')
@@ -299,13 +315,12 @@ def run(evidence):
         # publish() reads each uploaded chunk back; verified_chunks() reads
         # the complete generation independently a second time.
         publish_seconds=sum((SIZE+r-1)//r for r in (*rates,rates[2]))+120
-        available=remaining(end)
         print('ACTUAL_RUNTIME_RATES_BPS='+json.dumps(rates)+' PUBLISH_RESERVATION_SECONDS='+str(publish_seconds),flush=True)
-        if available-publish_seconds<600:
-            raise ValueError('measured persistence rate leaves inadequate preparation time')
+        preparation_window(end,publish_seconds)
         bill(w,initial)
+        phase_end,seconds=preparation_window(end,publish_seconds)
         prepared=text_exec(sb,['python3','-B','/andarium-tools/modal_prepare_guest.py','prepare',
-                              '--seconds',str(available-publish_seconds)],end,8*1024**2)
+                              '--seconds',str(seconds)],phase_end,8*1024**2)
         print(prepared,flush=True)
         lines=[x.removeprefix('FINAL_DETACHED_IDENTITY=') for x in prepared.splitlines()
                if x.startswith('FINAL_DETACHED_IDENTITY=')]

@@ -40,6 +40,14 @@ ENV={'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
      'HOME':'/root','LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PYTHONDONTWRITEBYTECODE':'1'}
 
 
+def verify_immutable_inputs(*paths):
+    """Check original canonical donor paths, not just their chroot binds."""
+    for path in paths:
+        real_directory(path)
+        if not os.statvfs(path).f_flag & os.ST_RDONLY:
+            raise ValueError('original immutable input is writable: '+str(path))
+
+
 def exact_mount(src,dest,deadline,*,readonly):
     real_directory(src)
     dest.mkdir(parents=True,exist_ok=True)
@@ -158,6 +166,7 @@ def run_isolated(hostroot,candidate,companions,deps,donor,prep_end,lfs,git,*,ver
     try:
         if p.wait(timeout=remaining(prep_end))!=0:
             raise RuntimeError('isolated original producer failed; no publication')
+        remaining(prep_end)
     except BaseException:
         if p.poll() is None:
             os.killpg(p.pid,signal.SIGKILL)
@@ -173,14 +182,14 @@ def prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,dono
         raise ValueError('exact exclusive source guest required')
     writable=(hostroot,image,backing,candidate)
     nonoverlap(*writable,root_input,lower,deps,donor)
-    if any(not os.statvfs(p).f_flag & os.ST_RDONLY for p in (root_input,lower,deps,donor)):
-        raise ValueError('all original inputs must be read-only')
+    verify_immutable_inputs(root_input,lower,deps,donor)
     if inspect_mount(deps)!=BASELINE:
         raise ValueError('host input baseline drift')
     validate_preparation_layer(lower,image,backing,candidate,size,prep_end,lfs,git)
     companions=real_directory(backing/'companions')
     if companion_donor is not None:
         nonoverlap(companion_donor,*writable)
+        verify_immutable_inputs(companion_donor)
         # Immutable inputs may share a common read-only Volume ancestor.
         from modal_companion_sources import stage_retained
         stage_retained(companion_donor,companions,prep_end)
@@ -192,6 +201,7 @@ def prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,dono
     if any((companions/n).exists() or (companions/n).is_symlink() for n in ('kernel','proof',RECEIPT)):
         raise ValueError('nonempty companion output')
     stage(root_input,hostroot,max(1,int(remaining(prep_end))),published_seal=ROOT_SEAL)
+    verify_immutable_inputs(root_input,lower,deps,donor)
     run_isolated(hostroot,candidate,companions,deps,donor,prep_end,lfs,git)
     check_prepared(candidate.parent,phase='source-prepared')
     obj=json.loads(read_bounded_file(companions/RECEIPT,4096))
@@ -245,6 +255,7 @@ def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,ima
         raise ValueError('invalid restored preparation admission')
     deadline=monotonic()+seconds
     nonoverlap(root_input,hostroot,lower,image,backing,candidate,deps,donor)
+    verify_immutable_inputs(root_input,lower,deps,donor)
     if inspect_mount(deps)!=BASELINE:
         raise ValueError('restored dependency baseline mismatch')
     if not mounted(lower) or not os.statvfs(lower).f_flag & os.ST_RDONLY:
@@ -264,6 +275,7 @@ def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,ima
         if json.loads(read_bounded_file(companions/RECEIPT,4096))!=expected:
             raise ValueError('persistent layer companion receipt mismatch')
         stage(root_input,hostroot,max(1,int(remaining(deadline))),published_seal=ROOT_SEAL)
+        verify_immutable_inputs(root_input,lower,deps,donor)
         run_isolated(hostroot,candidate,companions,deps,donor,deadline,lfs,git,verify=True)
     finally:
         detach(backing,candidate,image,limits.payload,deadline)
