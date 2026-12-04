@@ -164,6 +164,39 @@ def read_bounded_file(path, cap):
     return data
 
 
+def verify_manifest_entry(guard,control,manifests):
+    """Accept exactly the pinned default manifest in either real Repo layout.
+
+    Modern Repo XmlManifest.Link writes an include wrapper; older Repo uses a
+    symlink. Never accept a redirect, arbitrary XML, or an untracked include.
+    """
+    path=control/'manifest.xml'
+    target=manifests/'default.xml'
+    if target.is_symlink() or target.resolve(strict=True)!=target:
+        raise ValueError('redirected pinned default manifest')
+    raw=read_bounded_file(target,CAP)
+    if guard.git(manifests,'cat-file','blob','HEAD:default.xml',cap=CAP)!=raw:
+        raise ValueError('default manifest differs from pinned Git blob')
+    if path.is_symlink():
+        if path.resolve(strict=True)!=target:
+            raise ValueError('legacy manifest symlink does not name pinned default')
+        print('OFFLINE_MANIFEST_LAYOUT=verified-legacy-symlink',flush=True)
+        return
+    wrapper=read_bounded_file(path,16384)
+    if b'<!DOCTYPE' in wrapper.upper() or b'<!ENTITY' in wrapper.upper():
+        raise ValueError('unsupported manifest wrapper declaration')
+    root=ET.fromstring(wrapper)
+    children=list(root)
+    if (root.tag!='manifest' or root.attrib or len(children)!=1 or
+        (root.text or '').strip()):
+        raise ValueError('unexpected generated manifest wrapper')
+    include=children[0]
+    if (include.tag!='include' or include.attrib!={'name':'default.xml'} or
+        list(include) or (include.text or '').strip() or (include.tail or '').strip()):
+        raise ValueError('manifest wrapper does not exclusively include pinned default')
+    print('OFFLINE_MANIFEST_LAYOUT=verified-generated-include',flush=True)
+
+
 def manifest_map(raw):
     if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
         raise ValueError('unexpected XML declaration')
@@ -232,9 +265,7 @@ def initialize_control(aosp,kernarium,repo_source,manifest_source,repo_revision,
     code=real_directory(control/'repo')
     check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
     check_git_root(guard,code,control,repo_revision,repo_tree)
-    manifest_link=control/'manifest.xml'
-    if not manifest_link.is_file() or not manifest_link.resolve(strict=True).is_relative_to(manifests):
-        raise ValueError('initialized manifest link outside pinned checkout')
+    verify_manifest_entry(guard,control,manifests)
     if guard.git(manifests,'config','--get','remote.origin.url').decode().strip()!=manifest_url:
         raise ValueError('initialized manifest remote changed')
     if guard.git(code,'config','--get','remote.origin.url').decode().strip()!=repo_url:
@@ -267,9 +298,7 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
     code=real_directory(control/'repo')
     check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
     check_git_root(guard,code,control,repo_revision,repo_tree)
-    manifest_link=control/'manifest.xml'
-    if not manifest_link.is_file() or not manifest_link.resolve(strict=True).is_relative_to(manifests):
-        raise ValueError('Repo manifest link outside verified control checkout')
+    verify_manifest_entry(guard,control,manifests)
     launcher=code/'repo'
     if launcher.is_symlink() or not launcher.is_file():
         raise ValueError('pinned Repo launcher absent')
