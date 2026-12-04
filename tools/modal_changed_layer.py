@@ -48,8 +48,8 @@ def size_ok(size):
         raise ValueError('invalid explicit changed-layer byte bound')
 
 
-def mount_record(path):
-    """Read actual kernel mount table, including same-device bind mounts."""
+def mount_rows(path):
+    """Exact mountpoint rows, retaining the kernel's namespace mount ID."""
     target=os.fsencode(path)
     matches=[]
     with open('/proc/self/mountinfo','rb') as f:
@@ -59,14 +59,74 @@ def mount_record(path):
                 raise ValueError('invalid mountinfo')
             fields=left.split(b' ')
             fs=right.split(b' ')
-            if len(fields)<6 or len(fs)<3:
+            if len(fields)<6 or len(fs)<3 or not fields[0].isdigit():
                 raise ValueError('invalid mountinfo record')
             decoded=re.sub(rb'\\([0-7]{3})',lambda m:bytes([int(m[1],8)]),fields[4])
             if decoded==target:
-                matches.append((fields[5],fs[0],fs[1],fs[2]))
+                matches.append((int(fields[0]),fields[5],fs[0],fs[1],fs[2]))
+    if len({r[0] for r in matches})!=len(matches):
+        raise ValueError('duplicate kernel mount ID at '+str(path))
+    return tuple(matches)
+
+
+def mount_record(path):
+    """Keep strict unstacked semantics for mutable mounts and cleanup."""
+    matches=mount_rows(path)
     if len(matches)>1:
         raise ValueError('stacked mounts at '+str(path))
-    return matches[0] if matches else None
+    return matches[0][1:] if matches else None
+
+
+def descriptor_mount_id(fd):
+    """Kernel mount ID of the opened object, not mount-table ordering."""
+    with open('/proc/self/fdinfo/'+str(fd),'rb') as f:
+        ids=[line.split(b':',1)[1].strip() for line in f if line.startswith(b'mnt_id:')]
+    if len(ids)!=1 or not ids[0].isdigit() or int(ids[0])<=0:
+        raise ValueError('missing or ambiguous descriptor mount ID')
+    return int(ids[0])
+
+
+def select_mount(rows,mount_id,path):
+    matches=[row for row in rows if row[0]==mount_id]
+    if len(matches)!=1:
+        raise ValueError('effective mount ID is not unique at '+str(path))
+    return matches[0]
+
+
+def readonly_mount(path):
+    """Admit only a stable, effective read-only mount at an exact input root.
+
+    Provider input mounts may be stacked. The kernel-resolved O_PATH
+    descriptor identifies the visible mount even when hidden mounts share
+    its path. Never select a row by ordering, filesystem type or guess.
+    Mutable mounts retain mount_record's strict unstacked requirement.
+    """
+    real_directory(path)
+    flags=os.O_PATH|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+    fd=os.open(path,flags)
+    try:
+        before=mount_rows(path)
+        mid=descriptor_mount_id(fd)
+        row=select_mount(before,mid,path)
+        options=row[1].split(b',')
+        if options.count(b'ro')!=1 or b'rw' in options or not os.fstatvfs(fd).f_flag & os.ST_RDONLY:
+            raise ValueError('effective input mount is writable: '+str(path))
+        again=os.open(path,flags)
+        try:
+            first=os.fstat(fd)
+            second=os.fstat(again)
+            if (descriptor_mount_id(again)!=mid or
+                (first.st_dev,first.st_ino)!=(second.st_dev,second.st_ino) or
+                not os.fstatvfs(again).f_flag & os.ST_RDONLY or
+                mount_rows(path)!=before or descriptor_mount_id(fd)!=mid):
+                raise ValueError('effective input mount changed: '+str(path))
+            if not os.statvfs(path).f_flag & os.ST_RDONLY:
+                raise ValueError('input mount path is writable: '+str(path))
+        finally:
+            os.close(again)
+        return row
+    finally:
+        os.close(fd)
 
 
 def mounted(path):

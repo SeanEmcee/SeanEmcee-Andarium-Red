@@ -1,0 +1,74 @@
+name: Andarium Red - stacked retained mount repair and previous spending receipt
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-stacked-mount-repair.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected source and test actual stacked mounts
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code c54fc66e5680c0184aae9420ba82828baadc8d7c HEAD -- tools/modal_prepare_once.py tools/modal_dependency_ingress.py tools/modal_checkpoint_transport.py tools/modal_offline_producer.py docs/modal-preparation-owner-evidence.json
+          python3 -m py_compile tools/modal_changed_layer.py tools/modal_prepare_guest.py tools/test_modal_stacked_mount.py
+          timeout 90s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/test_modal_stacked_mount.py"
+  receipt:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q modal==1.6.4
+      - name: Read-only authenticated termination and billing reconciliation
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: |
+          timeout 90s python3 -B - <<'PY'
+          import json,subprocess,sys
+          from decimal import Decimal
+          sys.path.insert(0,'tools')
+          import modal
+          from modal_existing_input_evidence import read_bounded,SNAPSHOT
+          from modal_vm_qualification import inspect_provider,VOLUME
+          w=modal.Workspace.from_context(); w.hydrate()
+          if w.name!='seanemcee': raise ValueError('workspace mismatch')
+          inspect_provider(modal)
+          active=json.loads(subprocess.check_output(['modal','container','list','--env','main','--json'],timeout=20,text=True))
+          if active!=[]: raise ValueError('active containers')
+          vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
+          attempts=[
+              ('20261204-preparation-once','3e5134a380387770a96901096a14424602a385fb','sb-01M8ZNNGTW1WK8Y5J4RFR9Q2PD'),
+              ('20261204-preparation-corrected-once','c54fc66e5680c0184aae9420ba82828baadc8d7c','sb-01M8ZPJYF18NKFVZWD5TCBZZCE')]
+          for key,sha,vm in attempts:
+              receipt=json.loads(read_bounded(vol,'andarium-qualification/'+key+'/attempt.json',4096))
+              if receipt.get('source')!=sha or receipt.get('snapshot')!=SNAPSHOT: raise ValueError('attempt receipt mismatch')
+              status=modal.Sandbox.from_id(vm).poll()
+              if status is None: raise ValueError('previous VM active')
+              print('ATTEMPT_RECEIPT_PRESERVED '+key+' VM_TERMINATED_EXIT='+str(status),flush=True)
+          b=w.billing.summary(cycle='2026-12')
+          if any(type(x) is not Decimal or not x.is_finite() for x in (b.metered_cost,b.billed_cost)) or b.metered_cost<0: raise ValueError('invalid billing receipt')
+          print('AUTHENTICATED_CURRENT_METERED_USD='+str(b.metered_cost)+' BILLED_USD='+str(b.billed_cost),flush=True)
+          print('ACTIVE_CONTAINERS=0',flush=True)
+          if b.billed_cost!=0: raise ValueError('unexpected billed cost')
+          print('READ_ONLY_TERMINATION_AND_BILLING_PASS; NO_PROVIDER_WRITE_OR_ALLOCATION',flush=True)
+          PY

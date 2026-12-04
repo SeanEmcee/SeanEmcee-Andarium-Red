@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from time import monotonic
 
-from modal_changed_layer import attach, detach, mounted, remaining, validate_preparation_layer, GIB
+from modal_changed_layer import attach, detach, mounted, remaining, validate_preparation_layer, GIB, readonly_mount
 from modal_isolated_prepare import prepare_detached, CANDIDATE, ROOT_SEAL
 from modal_clean_host_root import PREFIX as ROOT_PREFIX, verify as verify_root
 from modal_retained_prepare import ROOT as DEPS_PREFIX, inspect_mount
@@ -35,8 +35,8 @@ def preflight(seconds):
     if os.geteuid()!=0 or os.uname().machine!='x86_64':
         raise ValueError('exclusive x86_64 root VM required')
     print('GUEST_PREFLIGHT_ROOT_ARCH_PASS',flush=True)
-    if not mounted(RETAINED) or not os.statvfs(RETAINED).f_flag & os.ST_RDONLY:
-        raise ValueError('original Volume is not read-only')
+    effective=readonly_mount(RETAINED)
+    print('GUEST_RETAINED_EFFECTIVE_READ_ONLY_MOUNT_ID='+str(effective[0]),flush=True)
     if not mounted(BASE):
         raise ValueError('actual pinned source image mount missing')
     print('GUEST_PREFLIGHT_MOUNT_VISIBILITY_PASS',flush=True)
@@ -54,6 +54,8 @@ def preflight(seconds):
     if inspect_mount(DEPS) is None:
         raise ValueError('retained dependency baseline missing')
     verify_root(ROOT_INPUT,Guard(max(1,int(remaining(end))),1),published_seal=ROOT_SEAL)
+    if readonly_mount(RETAINED)!=effective:
+        raise ValueError('retained effective mount changed during receipt verification')
     print('GUEST_PREFLIGHT_INPUT_RECEIPTS_PASS',flush=True)
     # Real lower control identities and project roots, not a synthetic mount.
     guard=Guard(max(1,int(remaining(end))),LFS)
