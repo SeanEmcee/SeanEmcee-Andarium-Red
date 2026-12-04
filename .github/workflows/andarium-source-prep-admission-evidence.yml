@@ -1,0 +1,34 @@
+name: Andarium Red - source preparation read-only admission evidence
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-source-prep-admission-evidence.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preserve original producer and all prior launchers
+        run: |
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 7dbc5e88c8e6f6267f86a80e4a9c8da3ae50f440 HEAD -- tools/modal_qualification_admission.py tools/modal_vm_qualification.py tools/modal_recovery_once.py tools/modal_optimized_recovery_once.py tools/modal_argmax_recovery_once.py tools/modal_recovery_protocol.py
+          python3 -m py_compile tools/modal_source_prep_admission_evidence.py
+      - run: python -m pip install -q modal==1.6.4
+      - name: Read authenticated billing breakdown and exact SDK capabilities
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: python3 tools/modal_source_prep_admission_evidence.py
