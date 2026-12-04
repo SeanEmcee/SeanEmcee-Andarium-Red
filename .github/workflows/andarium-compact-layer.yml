@@ -1,0 +1,28 @@
+name: Andarium Red - compact changed-layer persistence regression
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-layer.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected source and test real compact ext4 roundtrip
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code a44f406dabb89f94364d55415c2dc5cb2dcb46b4 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_prepare_guest.py tools/modal_changed_layer.py tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py tools/modal_isolated_prepare.py tools/modal_authenticated_recovery.py tools/modal_next_preparation_admission.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_compact_layer.py tools/test_modal_compact_layer.py
+          timeout 110s python3 -B tools/test_modal_compact_layer.py

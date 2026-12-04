@@ -1,0 +1,180 @@
+"""Compact immutable changed-layer candidate. No launch or provider SDK calls.
+
+Preserve every logical image byte (including filesystem metadata and free
+space), not merely visible files. Bound encoded bytes before publication;
+incompressible inputs fail closed. A caller must independently qualify the
+provider scope, billing classification, aggregate storage and transfer caps.
+"""
+import hashlib
+import io
+import os
+from pathlib import Path
+import struct
+import tempfile
+import zlib
+
+from modal_changed_layer import (size_ok, image_check, allocated_image, hash_image,
+                                 remaining, run, real_directory, nonoverlap, mounted)
+from modal_checkpoint_transport import identity, publish, verified_chunks, ScopedMountStore, MANIFEST_CAP, CHUNK
+from modal_checkpoint_transaction import DeadlineStore, ChunkReader
+
+BLOCK=1024**2
+MAGIC=b'ANDLAYER-C1\x00'
+ZERO=b'\0'*BLOCK
+
+
+def validate(generation,ident,size,cap):
+    identity(ident)
+    size_ok(size)
+    if not generation.startswith('layer-compact-') or ident.get('phase')!='source-prepared':
+        raise ValueError('distinct compact source generation required')
+    if type(cap) is not int or not len(MAGIC)+8<cap<size:
+        raise ValueError('explicit smaller encoded payload bound required')
+
+
+def encode_image(image,size,expected,sink,cap,deadline):
+    image_check(image,size)
+    total=0
+    digest=hashlib.sha256()
+    def emit(data):
+        nonlocal total
+        remaining(deadline)
+        if len(data)>cap-total:
+            raise ValueError('compact image exceeds reserved payload')
+        if sink.write(data)!=len(data):
+            raise OSError('short compact image write')
+        total+=len(data)
+    emit(MAGIC+struct.pack('>Q',size))
+    with image.open('rb') as f:
+        before=os.fstat(f.fileno())
+        for _ in range(size//BLOCK):
+            remaining(deadline)
+            raw=f.read(BLOCK)
+            if len(raw)!=BLOCK:
+                raise ValueError('short source image')
+            digest.update(raw)
+            encoded=b'' if raw==ZERO else zlib.compress(raw,6)
+            # A high entropy block is stored verbatim, not expanded.
+            if len(encoded)>=BLOCK:
+                encoded=raw
+            emit(struct.pack('>I',len(encoded)))
+            emit(encoded)
+        after=os.fstat(f.fileno())
+        if f.read(1) or (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):
+            raise ValueError('source image changed during encoding')
+    if digest.hexdigest()!=expected:
+        raise ValueError('logical image seal mismatch')
+    remaining(deadline)
+    return total
+
+
+def decode_image(source,size,expected,cap,deadline,sink=None):
+    total=0
+    digest=hashlib.sha256()
+    def take(n):
+        nonlocal total
+        remaining(deadline)
+        if n>cap-total:
+            raise ValueError('encoded stream exceeds reservation')
+        data=source.read(n)
+        if len(data)!=n:
+            raise ValueError('truncated compact stream')
+        total+=n
+        return data
+    if take(len(MAGIC))!=MAGIC or struct.unpack('>Q',take(8))[0]!=size:
+        raise ValueError('compact header mismatch')
+    for _ in range(size//BLOCK):
+        length=struct.unpack('>I',take(4))[0]
+        if length>BLOCK:
+            raise ValueError('oversized compact frame')
+        if length==0:
+            raw=ZERO
+        elif length==BLOCK:
+            raw=take(length)
+        else:
+            obj=zlib.decompressobj()
+            raw=obj.decompress(take(length),BLOCK+1)
+            if len(raw)!=BLOCK or not obj.eof or obj.unused_data or obj.unconsumed_tail:
+                raise ValueError('invalid bounded compressed frame')
+        digest.update(raw)
+        if sink is not None and sink.write(raw)!=BLOCK:
+            raise OSError('short reconstructed image write')
+    # Exhaust transport: verified_chunks checks whole encoded digest at EOF.
+    if source.read(1) or digest.hexdigest()!=expected:
+        raise ValueError('compact trailing data or logical seal mismatch')
+    remaining(deadline)
+    return total
+
+
+def capture(store,generation,ident,image,size,cap,reserved,deadline,*,scratch):
+    validate(generation,ident,size,cap)
+    minimum=cap+MANIFEST_CAP+4096*((cap+CHUNK-1)//CHUNK+2)
+    if type(reserved) is not int or reserved<minimum:
+        raise ValueError('compact metadata reservation inadequate')
+    real_directory(scratch)
+    nonoverlap(scratch,image)
+    fs=os.statvfs(scratch)
+    if fs.f_bavail*fs.f_frsize<cap:
+        raise ValueError('compact local scratch capacity missing')
+    # Complete bounded encoding and seal verification before any store write.
+    with tempfile.TemporaryFile(dir=scratch) as encoded:
+        count=encode_image(image,size,ident['prepared_source_sha256'],encoded,cap,deadline)
+        encoded.flush()
+        encoded.seek(0)
+        seal=publish(DeadlineStore(store,deadline),generation,ident,encoded,cap,reserved)
+        if hash_image(image,size,deadline)!=ident['prepared_source_sha256']:
+            raise ValueError('original image changed during compact publication')
+    return seal,count
+
+
+def verify(store,generation,ident,seal,size,cap,deadline,*,sink=None):
+    validate(generation,ident,size,cap)
+    chunks=verified_chunks(DeadlineStore(store,deadline),generation,ident,seal,cap)
+    with io.BufferedReader(ChunkReader(chunks)) as reader:
+        return decode_image(reader,size,ident['prepared_source_sha256'],cap,deadline,sink)
+
+
+def recover(store,generation,ident,seal,image,size,cap,deadline):
+    validate(generation,ident,size,cap)
+    real_directory(image.parent)
+    fd=os.open(image,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    try:
+        with os.fdopen(fd,'wb') as output:
+            os.posix_fallocate(output.fileno(),0,size)
+            remaining(deadline)
+            count=verify(store,generation,ident,seal,size,cap,deadline,sink=output)
+            output.flush()
+            os.fsync(output.fileno())
+        allocated_image(image,size)
+        if hash_image(image,size,deadline)!=ident['prepared_source_sha256']:
+            raise ValueError('restored compact image seal mismatch')
+        run(deadline,'e2fsck','-fn',str(image))
+        remaining(deadline)
+        return count
+    except BaseException:
+        image.unlink()
+        raise
+
+
+def publish_scoped(mount,generation,ident,image,size,cap,reserved,deadline,commit_seconds,*,scratch):
+    """Internal mount candidate; no provider allocation or remote SDK export.
+
+    Exclusive scoped mount must be proven inaccessible to the producer.
+    The caller must establish actual provider quota and transfer semantics.
+    The returned seal is NOT independent remote verification.
+    """
+    real_directory(mount)
+    nonoverlap(mount,image,scratch)
+    if not mounted(mount) or os.statvfs(mount).f_flag & os.ST_RDONLY:
+        raise ValueError('exclusive writable scoped mount required')
+    if type(commit_seconds) is not int or not 0<commit_seconds<remaining(deadline):
+        raise ValueError('invalid compact commit reserve')
+    if run(deadline,'losetup','-j',str(image)).strip():
+        raise ValueError('compact image still attached')
+    run(deadline,'e2fsck','-fn',str(image))
+    with ScopedMountStore(mount,generation,reserved) as writer:
+        seal,count=capture(writer,generation,ident,image,size,cap,reserved,
+                           deadline-commit_seconds,scratch=scratch)
+    run(deadline,'sync',str(mount))
+    remaining(deadline)
+    return seal,count
