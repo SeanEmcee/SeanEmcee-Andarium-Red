@@ -26,7 +26,7 @@ from modal_offline_repo import Guard, real_directory
 
 GIB=1024**3
 # Explicit maximum changed-layer size; not a claim that full preparation fits.
-MAX_LAYER=4*GIB
+MAX_LAYER=8*GIB
 MIN_LAYER=64*1024**2
 MIB=1024**2
 
@@ -190,7 +190,7 @@ def validate_preparation_layer(lower,image,backing,merged,size,deadline,
         raise ValueError('invalid input reservation')
     # Worst-case import duplicates LFS payloads into object store and worktree.
     # Reserve entire allowed auxiliary staging, Git objects and metadata.
-    required=2*max_lfs_bytes+max_git_bytes+GIB+128*MIB
+    required=2*max_lfs_bytes+max_git_bytes+4*GIB+128*MIB
     f=os.statvfs(backing)
     g=os.statvfs(image.parent)
     if f.f_bavail*f.f_frsize<required:

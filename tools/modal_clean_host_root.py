@@ -307,6 +307,9 @@ def deliver(root,expected,evidence,seconds):
     if w.name!='seanemcee':
         raise ValueError('workspace mismatch')
     inspect_provider(modal)
+    if json.loads(subprocess.check_output(['modal','container','list','--env','main','--json'],
+                   timeout=min(30,guard.remaining()),text=True))!=[]:
+        raise ValueError('active containers; root-only delivery blocked')
     vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
     verify_receipts(lambda key,limit:read_bounded(vol,ROOT+key,limit))
     def bill():
