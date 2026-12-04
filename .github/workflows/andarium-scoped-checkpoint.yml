@@ -1,0 +1,31 @@
+name: Andarium Red - bounded scoped checkpoint transport
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-scoped-checkpoint.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  checkpoint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preserve original producer and consumed launchers
+        run: |
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 838fcf3ec1dfdc448fbe271b7e4e65ace798047e HEAD -- tools/modal_argmax_recovery_once.py tools/modal_recovery_protocol.py tools/modal_qualification_admission.py
+      - name: Test actual scoped mount writer and original transaction regressions
+        run: |
+          python3 tools/modal_checkpoint_transport.py --mounted-selftest
+          python3 tools/modal_checkpoint_transport.py --selftest
+          python3 tools/modal_checkpoint_transaction.py --selftest

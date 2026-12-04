@@ -14,7 +14,8 @@ import sys
 from time import monotonic
 
 from modal_checkpoint_stage import check_prepared, stage_archive
-from modal_checkpoint_transport import CHUNK, MANIFEST_CAP, identity, publish, verified_chunks
+from modal_checkpoint_transport import (CHUNK, MANIFEST_CAP, ScopedMountStore,
+                                        identity, publish, verified_chunks)
 
 GIB = 1024**3
 ROOTS = ('aosp17', 'Kernarium', 'kernel', 'producer', 'logs')
@@ -167,6 +168,33 @@ def capture(store, generation, ident, root, limits, *, verify_inputs, quiescent)
         proc.wait()
 
 
+def capture_scoped_mount(mount, generation, ident, root, limits, *,
+                         verify_inputs, quiescent, commit_seconds):
+    """Capture directly to an already verified exclusive Volume v2 sub-path.
+
+    Caller must ensure the build cannot write here, reserve the entire
+    generation including incomplete writes, and enforce a provider timeout
+    covering capture and commit. This function does not mount or allocate.
+    Returned seal is eligible for independent remote verification only.
+    """
+    limits.validate()
+    if type(commit_seconds) is not int or not 0 < commit_seconds < limits.publish_seconds:
+        raise ValueError('missing bounded persistent commit window')
+    from dataclasses import replace
+    # Reserve commit time inside, not in addition to, the approved window.
+    capture_limits = replace(limits, publish_seconds=limits.publish_seconds-commit_seconds)
+    capture_limits.validate()
+    with ScopedMountStore(mount,generation,limits.remote_bytes) as store:
+        seal = capture(store,generation,ident,root,capture_limits,
+                       verify_inputs=verify_inputs,quiescent=quiescent)
+    # Modal documents sync of a Volume v2 mountpoint as a persistent commit.
+    # No receipt is returned on timeout/error. Local sync is NOT independent
+    # remote readback; the orchestrator must retrieve and authenticate the
+    # entire generation after the commit before it becomes resumable.
+    subprocess.run(['sync',os.fspath(mount)],check=True,timeout=commit_seconds)
+    return seal
+
+
 def available_bytes(path):
     fs = os.statvfs(path)
     return fs.f_bavail * fs.f_frsize
@@ -242,6 +270,39 @@ def selftest():
         assert not s.objects
         seal = capture(s, 'fixture', ident, workspace, limits, verify_inputs=verifier, quiescent=lambda:True)
         original = dict(s.objects)
+        # Actual mounted-path capture and sync on disposable POSIX storage.
+        # Independent file reader stands in for the remote read-only API;
+        # no claim about Modal durability or throughput from this test.
+        mount=base/'mounted-generation';mount.mkdir()
+        mounted_seal=capture_scoped_mount(mount,'mounted',ident,workspace,limits,
+            verify_inputs=verifier,quiescent=lambda:True,commit_seconds=5)
+        class ReadOnlyMounted:
+            def read(self,path):
+                name=path.removeprefix(prefix('mounted'))
+                if '/' in name or name==path:
+                    raise ValueError('unexpected test path')
+                yield (mount/name).read_bytes()
+        mounted_payload=b''.join(verified_chunks(ReadOnlyMounted(),'mounted',ident,
+                                mounted_seal,limits.payload))
+        assert mounted_payload
+        failed_mount=base/'failed-commit';failed_mount.mkdir()
+        # Actual publication runs; inject only the commit failure to verify
+        # that the caller receives no success seal and cannot activate it.
+        original_run=subprocess.run
+        def fail_sync(args,*a,**kw):
+            if args[0]=='sync':
+                raise subprocess.CalledProcessError(1,args)
+            return original_run(args,*a,**kw)
+        with patch.object(subprocess,'run',side_effect=fail_sync):
+            try:
+                capture_scoped_mount(failed_mount,'failed-commit',ident,workspace,limits,
+                    verify_inputs=verifier,quiescent=lambda:True,commit_seconds=5)
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError('failed persistent commit returned a success seal')
+        assert (failed_mount/'attempt.json').is_file()
+        print('PASS: real scoped archive capture and sync, independent local readback and failed commit rejection')
         # CI's small filesystem cannot represent an actual 80 GiB guest reserve.
         # Mock only the capacity observation; extraction and Ninja are real.
         with patch(__name__ + '.available_bytes', return_value=1):

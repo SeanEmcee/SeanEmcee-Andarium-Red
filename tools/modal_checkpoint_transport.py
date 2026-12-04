@@ -7,7 +7,9 @@ producer. This module does not extract archives or allocate compute.
 import hashlib
 import io
 import json
+import os
 import re
+import stat
 import sys
 
 PREFIX = 'andarium-build-checkpoints/v1/'
@@ -160,6 +162,140 @@ class ModalVolumeStore:
         return self.volume.read_file(path)
 
 
+class ScopedMountStore:
+    """Store one new generation inside a pre-scoped, exclusive Volume mount.
+
+    No provider allocation. Caller must verify mount scope, sole writer,
+    account reserve and the external timeout. This is a writer byte cap,
+    not a quota for arbitrary processes or the underlying Volume.
+    Do not give the build process write access to this mount.
+    """
+    def __init__(self, mount, generation, reserved_bytes):
+        self.root = prefix(generation)
+        if type(reserved_bytes) is not int or reserved_bytes <= MANIFEST_CAP:
+            raise ValueError('missing mounted store reservation')
+        self.limit = reserved_bytes
+        self.used = 0
+        self.fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.listdir(self.fd):
+                raise ValueError('generation mount must be empty')
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def _name(self, path):
+        if not isinstance(path, str) or not path.startswith(self.root):
+            raise ValueError('outside reserved generation')
+        name = path[len(self.root):]
+        if name in ('attempt.json', 'manifest.json'):
+            return name, MANIFEST_CAP
+        if not re.fullmatch(r'[0-9]{8}\.bin', name) or int(name[:8]) >= 32768:
+            raise ValueError('invalid checkpoint object')
+        return name, CHUNK
+
+    def put_once(self, path, data):
+        name, cap = self._name(path)
+        if not isinstance(data, bytes) or not 0 < len(data) <= cap:
+            raise ValueError('invalid checkpoint object size')
+        # Reserve a conservative 4 KiB of metadata per object, including
+        # failed writes; never release reservation on ambiguous failure.
+        charge = len(data) + 4096
+        if charge > self.limit - self.used:
+            raise ValueError('mounted generation byte reservation exceeded')
+        self.used += charge
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self.fd)
+        with os.fdopen(fd, 'wb') as f:
+            if f.write(data) != len(data):
+                raise OSError('short checkpoint write')
+        # put_verified performs bounded readback. The caller separately
+        # commits the complete mount and verifies independent remote reads.
+
+    def read(self, path):
+        name, cap = self._name(path)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
+        with os.fdopen(fd, 'rb') as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= cap or st.st_nlink != 1:
+                raise ValueError('invalid mounted checkpoint object')
+            total = 0
+            while True:
+                block = f.read(min(1024**2, cap - total + 1))
+                if not block:
+                    break
+                total += len(block)
+                if total > cap:
+                    raise ValueError('checkpoint object grew beyond cap')
+                yield block
+            if total != st.st_size:
+                raise ValueError('checkpoint object changed while reading')
+
+
+def mounted_selftest():
+    """Actual POSIX backing store; not evidence of provider persistence."""
+    import tempfile
+    from pathlib import Path
+    def reject(fn):
+        try:
+            fn()
+        except (ValueError, OSError):
+            return
+        raise AssertionError('unsafe mounted store operation accepted')
+    ident = PINS | {k: 'a'*64 for k in
+                    ('prepared_source_sha256', 'kernel_sha256', 'toolchain_sha256')}
+    payload = b'a'*CHUNK + b'tail'
+    reserve = len(payload) + MANIFEST_CAP + 4*4096
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        generation = root/'new'
+        generation.mkdir()
+        outside = root/'outside'
+        outside.write_bytes(b'untouched')
+        with ScopedMountStore(generation, 'new', reserve) as store:
+            seal = publish(store, 'new', ident, io.BytesIO(payload), len(payload), reserve)
+            original = {p.name:p.read_bytes() for p in generation.iterdir()}
+            reject(lambda:store.put_once(prefix('new')+'attempt.json',b'overwrite'))
+            reject(lambda:store.put_once(prefix('other')+'00000000.bin',b'wrong'))
+            reject(lambda:store.put_once(prefix('new')+'../outside',b'escape'))
+            reject(lambda:store.put_once(prefix('new')+'32768000.bin',b'wrong'))
+            reject(lambda:store.put_once(prefix('new')+'00000002.bin',b'x'*(CHUNK+1)))
+            (generation/'00000003.bin').symlink_to(outside)
+            reject(lambda:store.put_once(prefix('new')+'00000003.bin',b'overwrite'))
+            reject(lambda:list(store.read(prefix('new')+'00000003.bin')))
+            (generation/'00000003.bin').unlink()
+            os.link(outside,generation/'00000003.bin')
+            reject(lambda:list(store.read(prefix('new')+'00000003.bin')))
+            (generation/'00000003.bin').unlink()
+            out=io.BytesIO()
+            assert restore(store,'new',ident,seal,out,len(payload))==len(payload)
+            assert out.getvalue()==payload
+            assert {p.name:p.read_bytes() for p in generation.iterdir()}==original
+        reject(lambda:ScopedMountStore(generation,'new',reserve))
+        assert outside.read_bytes()==b'untouched'
+        failed=root/'failed';failed.mkdir()
+        with ScopedMountStore(failed,'failed',MANIFEST_CAP+4096) as store:
+            # Cap must be enforced even if a caller supplies an oversized
+            # publish reservation. No manifest can follow a failed write.
+            reject(lambda:publish(store,'failed',ident,io.BytesIO(payload),
+                                  len(payload),reserve))
+            assert not (failed/'manifest.json').exists()
+            assert sum(p.stat().st_size for p in failed.iterdir()) <= store.limit
+        assert outside.read_bytes()==b'untouched'
+    print('PASS: actual scoped filesystem checkpoint, strict byte cap, no overwrite, path/link rejection and incomplete generation rejection')
+
+
 def selftest():
     class Store:
         def __init__(self): self.objects = {}
@@ -233,5 +369,7 @@ def selftest():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--selftest']:
         selftest()
+    elif sys.argv[1:] == ['--mounted-selftest']:
+        mounted_selftest()
     else:
         raise SystemExit('no provider execution entry point')
