@@ -165,6 +165,55 @@ def reconcile_compact(modal,workspace,initial,reserved):
     print('FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE',flush=True)
 
 
+# The exact existing Volume was authenticated in read-only workflow 47426865569.
+REVIEWED_VOLUME_ID='vo-qMUpcfTdKql3qArt9rksTX'
+
+
+def check_preparation_window(evidence,duration,now):
+    """Reject a window which would expire under the existing owner gate.
+
+    owner_gate is intentionally unchanged. A fresh admission does not grant
+    permission to silently extend its repeated 15-minute freshness check.
+    """
+    if type(duration) is not int or not 900<=duration<=1800:
+        raise ValueError('invalid reviewed preparation duration')
+    observed=datetime.fromisoformat(evidence['observed_utc'])
+    if observed.tzinfo is None or now.tzinfo is None or observed>now:
+        raise ValueError('invalid preparation observation time')
+    if now+timedelta(seconds=duration)>observed+timedelta(minutes=15):
+        raise ValueError('preparation deadline exceeds current repeated dashboard freshness window')
+    return duration
+
+
+def verify_runtime_bindings(modal,volume,readonly,writable,read):
+    """Reconcile accepted historical qualifications with current Volume.
+
+    Manifest only; no duplicate full payload readback and no provider write.
+    The aggregate transfer gate is independent of this prerequisite.
+    """
+    from modal_authenticated_recovery import READONLY_VM,WRITABLE_VM
+    from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,CONSUMED_GEN
+    from modal_source_prep_admission_evidence import verify_retained_manifest
+    if volume.object_id!=REVIEWED_VOLUME_ID:
+        raise ValueError('preparation Volume differs from authenticated inventory')
+    if (readonly.get('sandbox_id')!=READONLY_VM or readonly.get('readonly_mount') is not True or
+        readonly.get('terminated') is not True or writable.get('sandbox_id')!=WRITABLE_VM or
+        writable.get('effective_writable_mount') is not True or writable.get('terminated') is not True or
+        writable.get('independent_recovery') is not True or writable.get('synthetic_only') is not True or
+        writable.get('wire_quota_verified') is not False or writable.get('generation')==GEN):
+        raise ValueError('runtime prerequisite identity differs')
+    for vm in (READONLY_VM,FAILED_VM,WRITABLE_VM):
+        handle=modal.Sandbox.from_id(vm)
+        if handle.object_id!=vm or type(handle.poll()) is not int:
+            raise ValueError('prior qualification termination not authenticated')
+    for generation in (FAILED_GEN,CONSUMED_GEN):
+        absent(volume,prefix(generation))
+    absent(volume,control(GEN))
+    absent(volume,prefix(GEN))
+    raw=read(prefix(writable['generation'])+'manifest.json',16384)
+    verify_retained_manifest(raw,writable)
+
+
 def require_runtime_qualification():
     # Both historical runtime prerequisites are now authenticated in the
     # transaction constructor. Neither proves an aggregate wire-byte quota.
@@ -182,7 +231,11 @@ class CompactTransaction:
     def __init__(self,modal,root,env):
         doc,plan,source=reviewed_approval(root,env)
         evidence=doc['dashboard']
-        duration=authorized_duration(evidence,datetime.now(timezone.utc))
+        now=datetime.now(timezone.utc)
+        duration=authorized_duration(evidence,now)
+        check_preparation_window(evidence,duration,now)
+        if doc['volume_id']!=REVIEWED_VOLUME_ID:
+            raise ValueError('authorization Volume differs from authenticated inventory')
         deadline=monotonic()+duration
         admit(plan,evidence,deadline)
         # Authenticate the historical actual read-only prerequisite before
@@ -211,6 +264,7 @@ class CompactTransaction:
         # Reserve source delivery and bounded guest text outputs within the
         # same application-byte budget. Wire accounting is still unverified.
         self.control_budget.charge(4*1024**2+12*1024**2)
+        verify_runtime_bindings(modal,self.volume,self.readonly_runtime,self.writable_runtime,self.retained_read)
         self.check_spending()
 
     def check_spending(self):

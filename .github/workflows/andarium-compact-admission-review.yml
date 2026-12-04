@@ -1,0 +1,28 @@
+name: Andarium Red - preparation admission boundary review
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-admission-review.yml','tools/test_modal_compact_admission_review.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test exact current admission boundaries without provider access
+        run: |
+          set -euo pipefail
+          git diff --exit-code 772012763e07948cf9171791518aabf4c0cc97a4 HEAD -- scripts tests integrate_andarium.py tools/modal_prepare_once.py tools/modal_dependency_ingress.py tools/modal_authenticated_recovery.py tools/modal_compact_topology.py tools/modal_compact_completion.py tools/modal_compact_execution.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py tools/modal_writable_push_route.py .github/workflows/andarium-writable-runtime-retry.yml docs/modal-preparation-owner-evidence.json docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json
+          test ! -e docs/modal-compact-next-authorization.json
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_compact_provider.py tools/test_modal_compact_admission_review.py
+          timeout 45s python3 -B tools/test_modal_compact_admission_review.py
