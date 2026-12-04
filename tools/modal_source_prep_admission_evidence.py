@@ -24,6 +24,24 @@ def numeric_fields(label, values):
         print(label+' '+key+'='+str(value),flush=True)
 
 
+def verify_retained_manifest(raw,proof):
+    import hashlib
+    from modal_checkpoint_transport import identity,SHA
+    if not isinstance(raw,bytes) or not 0<len(raw)<=16384 or hashlib.sha256(raw).hexdigest()!=proof['manifest_sha256']:
+        raise ValueError('retained synthetic manifest seal differs')
+    m=json.loads(raw)
+    if not isinstance(m,dict) or set(m)!={'schema','identity','chunks','bytes','sha256'} or m['schema']!=1:
+        raise ValueError('retained synthetic manifest schema differs')
+    identity(m['identity'])
+    if m['identity']['prepared_source_sha256']!=proof['logical_sha256'] or m['bytes']!=proof['encoded_bytes'] or not SHA.fullmatch(m['sha256']):
+        raise ValueError('retained synthetic manifest identity differs')
+    if len(m['chunks'])!=1 or set(m['chunks'][0])!={'bytes','sha256'} or m['chunks'][0]['bytes']!=m['bytes'] or m['chunks'][0]['sha256']!=m['sha256']:
+        raise ValueError('retained synthetic manifest chunk differs')
+    if proof['synthetic_only'] is not True or proof['wire_quota_verified'] is not False:
+        raise ValueError('synthetic scope differs')
+    return m
+
+
 def inspect_only():
     import modal
     import importlib.metadata
@@ -93,33 +111,38 @@ def inspect_only():
     from modal_existing_input_evidence import read_bounded
     from modal_next_preparation_admission import verify_prior_attempts
     from modal_vm_qualification import VOLUME
-    from modal_compact_provider import compute_reserve
-    from modal_prepare_once import check_reservation
+    from modal_compact_provider import compute_reserve,check_compact_reservation,GEN as PREPARATION,control
+    from modal_authenticated_recovery import READONLY_VM,WRITABLE_VM,authenticate_writable_runtime
+    from modal_prepare_once import absent
+    from modal_checkpoint_transport import prefix
+    from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,CONSUMED_GEN
+    from time import monotonic
+    proof=authenticate_writable_runtime(monotonic()+60)
     vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
     vol.hydrate()
+    if not isinstance(vol.object_id,str) or not re.fullmatch(r'vo-[A-Za-z0-9]+',vol.object_id):
+        raise ValueError('existing Volume identity unavailable')
     verify_prior_attempts(lambda key,cap:read_bounded(vol,key,cap),
                           lambda vm:modal.Sandbox.from_id(vm).poll())
     print('BOTH_PRIOR_TERMINATIONS_CURRENTLY_VERIFIED',flush=True)
-    from modal_authenticated_recovery import READONLY_VM
-    from modal_prepare_once import absent,bill
-    from modal_checkpoint_transport import prefix
-    from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,CONSUMED_GEN,GEN,spend,plan_for
-    for vm in (READONLY_VM,FAILED_VM):
+    for vm in (READONLY_VM,FAILED_VM,WRITABLE_VM):
         handle=modal.Sandbox.from_id(vm)
         if handle.object_id!=vm or type(handle.poll()) is not int:
             raise ValueError('prior runtime qualification termination not verified')
     absent(vol,prefix(FAILED_GEN))
     absent(vol,prefix(CONSUMED_GEN))
-    absent(vol,prefix(GEN))
-    print('BOTH_RUNTIME_QUALIFICATIONS_TERMINATED; FAILED_CONSUMED_AND_NEW_SCOPES_ABSENT',flush=True)
-    initial=bill(w)
-    spend(w,initial,probe)
-    plan=plan_for(156873680487,10737419)
-    print('WRITABLE_RETRY_HISTORICAL_CAPACITY_ARITHMETIC_ONLY STORAGE_RESERVE_BYTES='+str(plan.remote_bytes)+' TRANSFER_RESERVE_BYTES='+str(plan.transfer_reserve),flush=True)
-    print('WRITABLE_RETRY_BUDGET_PASS_NOT_LAUNCH_ADMISSION',flush=True)
+    absent(vol,prefix(PREPARATION))
+    absent(vol,control(PREPARATION))
+    # This exact synthetic generation is expected to exist. Do not download
+    # its payload again; authenticate only its small immutable manifest.
+    manifest=read_bounded(vol,prefix(proof['generation'])+'manifest.json',16384)
+    verify_retained_manifest(manifest,proof)
+    print('THREE_RUNTIME_QUALIFICATIONS_TERMINATED; PRIOR_FAILED_AND_PREPARATION_SCOPES_ABSENT',flush=True)
+    print('RETAINED_SYNTHETIC_MANIFEST_AUTHENTICATED; NOT_NEW_FULL_PAYLOAD_VERIFICATION',flush=True)
+    print('PREPARATION_VOLUME_ID='+vol.object_id,flush=True)
     print('COMPACT_COMBINED_RESERVATION_CHECK_START',flush=True)
     reserve=compute_reserve(w.billing.rates())
-    check_reservation(w,summary.metered_cost,reserve)
+    check_compact_reservation(w,summary.metered_cost,reserve)
     print('COMPACT_COMBINED_RESERVATION_CHECK_PASS USD='+str(reserve),flush=True)
     # Volume list reports token-visible resource metadata, not a guarantee
     # of complete workspace billing/storage quota. Only emit relevant
@@ -146,7 +169,7 @@ def inspect_only():
         raise ValueError('active runtime inventory changed')
     print('OBSERVATION_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
     print('ACTIVE_CONTAINERS=0; ACTIVE_SANDBOXES=0',flush=True)
-    print('NO_ALLOCATION; EGRESS_BYTE_LIMIT_AND_FULL_PERSISTENCE_REQUIRE_INDEPENDENT_EVIDENCE')
+    print('NO_ALLOCATION; AGGREGATE_TRANSFER_AND_ACTUAL_ANDROID_PERSISTENCE_UNVERIFIED')
 
 
 if __name__=='__main__':
