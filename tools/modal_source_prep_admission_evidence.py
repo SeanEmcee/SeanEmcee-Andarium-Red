@@ -100,6 +100,22 @@ def inspect_only():
     verify_prior_attempts(lambda key,cap:read_bounded(vol,key,cap),
                           lambda vm:modal.Sandbox.from_id(vm).poll())
     print('BOTH_PRIOR_TERMINATIONS_CURRENTLY_VERIFIED',flush=True)
+    from modal_authenticated_recovery import READONLY_VM
+    from modal_prepare_once import absent,bill
+    from modal_checkpoint_transport import prefix
+    from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,GEN,spend,plan_for
+    for vm in (READONLY_VM,FAILED_VM):
+        handle=modal.Sandbox.from_id(vm)
+        if handle.object_id!=vm or type(handle.poll()) is not int:
+            raise ValueError('prior runtime qualification termination not verified')
+    absent(vol,prefix(FAILED_GEN))
+    absent(vol,prefix(GEN))
+    print('BOTH_RUNTIME_QUALIFICATIONS_TERMINATED; FAILED_AND_NEW_SCOPES_ABSENT',flush=True)
+    initial=bill(w)
+    spend(w,initial,probe)
+    plan=plan_for(156873680487,10737419)
+    print('WRITABLE_RETRY_HISTORICAL_CAPACITY_ARITHMETIC_ONLY STORAGE_RESERVE_BYTES='+str(plan.remote_bytes)+' TRANSFER_RESERVE_BYTES='+str(plan.transfer_reserve),flush=True)
+    print('WRITABLE_RETRY_BUDGET_PASS_NOT_LAUNCH_ADMISSION',flush=True)
     print('COMPACT_COMBINED_RESERVATION_CHECK_START',flush=True)
     reserve=compute_reserve(w.billing.rates())
     check_reservation(w,summary.metered_cost,reserve)
