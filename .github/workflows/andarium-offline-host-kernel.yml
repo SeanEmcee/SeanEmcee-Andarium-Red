@@ -2,7 +2,7 @@ name: Andarium Red - actual offline host bootstrap and pinned kernel delivery
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['.github/workflows/andarium-offline-host-kernel.yml']
+    paths: ['.github/workflows/andarium-offline-host-kernel.yml','tools/modal_offline_kernel.py','tools/test_modal_kernel_handoff.py']
 permissions:
   contents: read
 concurrency:
@@ -80,5 +80,4 @@ jobs:
         run: |
           set -euo pipefail
           offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
-          timeout 120s "${offline[@]}" python3 -B tools/modal_offline_kernel.py --archive "$RUNNER_TEMP/kernel.tar.gz" --destination "$RUNNER_TEMP/kernel" --kernarium "$RUNNER_TEMP/Kernarium" --seconds 110
-          test -d "$RUNNER_TEMP/kernel"
+          timeout 120s "${offline[@]}" python3 -B tools/test_modal_kernel_handoff.py "$RUNNER_TEMP/kernel.tar.gz" "$RUNNER_TEMP/Kernarium" "$RUNNER_TEMP"

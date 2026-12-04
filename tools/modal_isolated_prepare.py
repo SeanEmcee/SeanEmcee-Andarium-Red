@@ -25,7 +25,7 @@ from modal_qualification_admission import ROOT_IMAGE
 from modal_clean_host_root import stage, BASELINE
 from modal_dependency_ingress import HOST_SEAL, encode
 from modal_retained_prepare import inspect_mount, SEAL, AUX_BYTES, AUX_SEAL
-from modal_offline_kernel import KERNEL_SHA, install_kernel
+from modal_offline_kernel import KERNEL_SHA, KERNEL_NAME, install_kernel
 from modal_offline_producer import execute
 from modal_checkpoint_stage import check_prepared
 from modal_offline_repo import Guard, check_git_root, read_bounded_file
@@ -40,6 +40,20 @@ RECEIPT='prepared-inputs.json'
 FORMAT='-f=${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n'
 ENV={'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
      'HOME':'/root','LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PYTHONDONTWRITEBYTECODE':'1'}
+
+
+def kernel_artifact_path(companions,*,installed):
+    """Same canonical kernel identity for preparation and restored verification."""
+    real_directory(companions)
+    legacy=companions/'kernel'
+    if legacy.exists() or legacy.is_symlink():
+        raise ValueError('legacy renamed kernel artifact present')
+    artifact=companions/KERNEL_NAME
+    if installed:
+        return real_directory(artifact)
+    if artifact.exists() or artifact.is_symlink():
+        raise FileExistsError('canonical kernel artifact already present')
+    return artifact
 
 
 def verify_immutable_inputs(*paths):
@@ -127,7 +141,7 @@ def inside(seconds,lfs,git,*,verify=False):
             raise ValueError('immutable input mount writable')
     red=COMPANIONS/'producer'
     kernarium=COMPANIONS/'Kernarium'
-    kernel=COMPANIONS/'kernel'
+    kernel=kernel_artifact_path(COMPANIONS,installed=verify)
     proof=COMPANIONS/'proof'
     if not verify:
         check_git_root(guard,red,red,PINS['red'])
@@ -226,7 +240,8 @@ def prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,dono
     guard=Guard(max(1,int(remaining(prep_end))),lfs)
     for name,pin in (('producer',PINS['red']),('Kernarium',PINS['kernarium'])):
         check_git_root(guard,companions/name,companions/name,pin)
-    if any((companions/n).exists() or (companions/n).is_symlink() for n in ('kernel','proof',RECEIPT)):
+    kernel_artifact_path(companions,installed=False)
+    if any((companions/n).exists() or (companions/n).is_symlink() for n in ('proof',RECEIPT)):
         raise ValueError('nonempty companion output')
     stage(root_input,hostroot,max(1,int(remaining(prep_end))),published_seal=ROOT_SEAL)
     verify_immutable_inputs(root_input,lower,deps,donor)

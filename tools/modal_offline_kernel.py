@@ -54,6 +54,8 @@ def sha_file(path,limit,guard):
 def install_kernel(archive,dest,kernarium,seconds):
     guard=Guard(seconds,1)
     real_directory(dest.parent)
+    if dest.name!=KERNEL_NAME:
+        raise ValueError('kernel destination must preserve pinned artifact basename')
     real_directory(kernarium)
     check_git_root(guard,kernarium,kernarium,KERNARIUM)
     if dest.exists() or dest.is_symlink():
