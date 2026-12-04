@@ -37,6 +37,14 @@ def preflight(seconds):
     print('GUEST_PREFLIGHT_ROOT_ARCH_PASS',flush=True)
     effective=readonly_mount(RETAINED)
     print('GUEST_RETAINED_EFFECTIVE_READ_ONLY_MOUNT_ID='+str(effective[0]),flush=True)
+    def verify_views():
+        if readonly_mount(RETAINED)!=effective:
+            raise ValueError('retained effective mount changed during receipt verification')
+    preflight_inputs(end,ROOT_INPUT,DEPS,RETAINED/MANIFEST,verify_views)
+
+
+def preflight_inputs(end,root_input,deps,manifest,verify_views):
+    """Shared original preflight; caller must establish exact immutable views."""
     if not mounted(BASE):
         raise ValueError('actual pinned source image mount missing')
     print('GUEST_PREFLIGHT_MOUNT_VISIBILITY_PASS',flush=True)
@@ -51,15 +59,14 @@ def preflight(seconds):
     if not os.statvfs(LOWER).f_flag & os.ST_RDONLY:
         raise ValueError('original lower is writable')
     print('GUEST_PREFLIGHT_LOWER_READ_ONLY_PASS',flush=True)
-    if inspect_mount(DEPS) is None:
+    if inspect_mount(deps) is None:
         raise ValueError('retained dependency baseline missing')
-    verify_root(ROOT_INPUT,Guard(max(1,int(remaining(end))),1),published_seal=ROOT_SEAL)
-    if readonly_mount(RETAINED)!=effective:
-        raise ValueError('retained effective mount changed during receipt verification')
+    verify_root(root_input,Guard(max(1,int(remaining(end))),1),published_seal=ROOT_SEAL)
+    verify_views()
     print('GUEST_PREFLIGHT_INPUT_RECEIPTS_PASS',flush=True)
     # Real lower control identities and project roots, not a synthetic mount.
     guard=Guard(max(1,int(remaining(end))),LFS)
-    expected=pins(read_bounded_file(RETAINED/MANIFEST,CAP))
+    expected=pins(read_bounded_file(manifest,CAP))
     if verify_projects(LOWER,expected,timeout=guard.remaining())!=1239:
         raise ValueError('original lower project identity mismatch')
     control=LOWER/'.repo'
@@ -79,6 +86,7 @@ def preflight(seconds):
                     '--propagation','private','/bin/true'],check=True,timeout=remaining(end))
     print('ACTUAL_MODAL_MOUNT_AND_CAPACITY_PREFLIGHT_PASS',flush=True)
 
+    verify_views()
 
 def prepare(seconds):
     ident=prepare_detached(ROOT_INPUT,HOSTROOT,LOWER,IMAGE,BACKING,CANDIDATE,DEPS,DONOR,
