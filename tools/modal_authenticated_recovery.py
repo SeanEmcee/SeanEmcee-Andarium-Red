@@ -107,3 +107,87 @@ def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,
     run_meta()
     remaining(deadline)
     return evidence
+
+
+# Historical prerequisite only; never an authorization for a writable mount.
+READONLY_RUN=47419965136
+READONLY_JOB=145345592768
+READONLY_SOURCE='5e2a7854f4ab0ea9221ced060c6e6532dcbecdd8'
+READONLY_WORKFLOW='.github/workflows/andarium-readonly-runtime-qualification.yml'
+READONLY_STEP='One five-minute read-only VM after final authenticated admission'
+READONLY_VM='sb-01M91C8GQTA1XFJ0Z7M16F9DZD'
+# These exact lines were retrieved from the authenticated successful job.
+# Do not accept the earlier credential-free fixture's success marker.
+READONLY_MARKERS=(
+    'READ_ONLY_PROBE_ADMISSION_PASS RESERVE_USD=0.22267200',
+    'READ_ONLY_PROBE_SANDBOX_ID='+READONLY_VM,
+    'ACTUAL_GUEST_SOURCE_BYTES_VERIFIED=262462',
+    'READ_ONLY_PROBE_TERMINATION_VERIFIED',
+    'READ_ONLY_PROBE_FINAL_METER_USD=1.93932453 OBSERVED_DELTA_USD=0E-8',
+    'READ_ONLY_RUNTIME_QUALIFICATION_PASS; NO_PERSISTENT_VOLUME_WRITES; FULL_PREPARATION_LOCKED',
+)
+READONLY_PREFIXES=tuple(x.split('=',1)[0].split(' ',1)[0].split(';',1)[0] for x in READONLY_MARKERS)
+
+
+def authenticate_readonly_runtime(deadline,*,fetch=github_read):
+    """Authenticate the one actual read-only run; not current account evidence.
+
+    Bind to exact historical workflow, source, job, first attempt and real
+    execution step. The known controller validates the guest result before
+    emitting its final pass. Never infer writable topology, persistent commit,
+    metered wire-byte bounds, present capacity, or final invoice settlement.
+    """
+    from datetime import datetime,timedelta
+    def get(path,cap):
+        remaining(deadline)
+        raw=fetch(ROOT+path,cap,deadline)
+        remaining(deadline)
+        if not isinstance(raw,bytes) or not 0<len(raw)<=cap:
+            raise ValueError('read-only runtime evidence outside bound')
+        return raw
+    def run_meta():
+        v=json.loads(get('runs/'+str(READONLY_RUN),META_CAP))
+        expected={'id':READONLY_RUN,'head_sha':READONLY_SOURCE,'path':READONLY_WORKFLOW,
+            'head_branch':BRANCH,'event':'push','run_attempt':1,
+            'status':'completed','conclusion':'success'}
+        if any(v.get(k)!=val for k,val in expected.items()) or v.get('repository',{}).get('full_name')!=REPO or v.get('head_repository',{}).get('full_name')!=REPO:
+            raise ValueError('historical read-only runtime workflow differs')
+    run_meta()
+    rows=json.loads(get('runs/'+str(READONLY_RUN)+'/jobs?filter=all&per_page=100',META_CAP))
+    if rows.get('total_count')!=1 or not isinstance(rows.get('jobs'),list) or len(rows['jobs'])!=1:
+        raise ValueError('ambiguous read-only runtime job')
+    job=rows['jobs'][0]
+    expected={'id':READONLY_JOB,'run_id':READONLY_RUN,'head_sha':READONLY_SOURCE,
+        'run_attempt':1,'name':'qualification','status':'completed','conclusion':'success'}
+    if any(job.get(k)!=val for k,val in expected.items()):
+        raise ValueError('historical read-only runtime job differs')
+    steps=[step for step in job.get('steps',[]) if step.get('name')==READONLY_STEP]
+    if len(steps)!=1 or steps[0].get('number')!=6 or steps[0].get('conclusion')!='success' or steps[0].get('status')!='completed':
+        raise ValueError('actual provider execution step not successful')
+    def timestamp(value):
+        if not isinstance(value,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z',value):
+            raise ValueError('invalid runtime evidence timestamp')
+        return datetime.fromisoformat(value[:-1]+'+00:00')
+    start=timestamp(steps[0]['started_at'])
+    # Actions metadata has second precision; permit the final fractional second.
+    end=timestamp(steps[0]['completed_at'])+timedelta(seconds=1)
+    if not 0<(end-start).total_seconds()<=421:
+        raise ValueError('actual runtime step duration outside bound')
+    found=[]
+    times=[]
+    for line in get('jobs/'+str(READONLY_JOB)+'/logs',LOG_CAP).decode('utf-8').splitlines():
+        stamp,sep,body=line.partition(' ')
+        if not sep or not any(body.startswith(p) for p in READONLY_PREFIXES):
+            continue
+        t=timestamp(stamp)
+        if start<=t<end:
+            found.append(body)
+            times.append(t)
+    if tuple(found)!=READONLY_MARKERS or len(times)!=len(set(times)) or times!=sorted(times) or (times[3]-times[1]).total_seconds()>300:
+        raise ValueError('actual read-only runtime markers missing, changed or ambiguous')
+    run_meta()
+    remaining(deadline)
+    return {'run_id':READONLY_RUN,'job_id':READONLY_JOB,'source':READONLY_SOURCE,
+        'sandbox_id':READONLY_VM,'readonly_mount':True,'donor_views':5,
+        'snapshot_sample':True,'manifest_projects':1239,'private_namespace':True,
+        'terminated':True,'writable_checkpoint':False,'wire_quota_verified':False}
