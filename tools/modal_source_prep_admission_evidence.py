@@ -103,14 +103,15 @@ def inspect_only():
     from modal_authenticated_recovery import READONLY_VM
     from modal_prepare_once import absent,bill
     from modal_checkpoint_transport import prefix
-    from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,GEN,spend,plan_for
+    from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,CONSUMED_GEN,GEN,spend,plan_for
     for vm in (READONLY_VM,FAILED_VM):
         handle=modal.Sandbox.from_id(vm)
         if handle.object_id!=vm or type(handle.poll()) is not int:
             raise ValueError('prior runtime qualification termination not verified')
     absent(vol,prefix(FAILED_GEN))
+    absent(vol,prefix(CONSUMED_GEN))
     absent(vol,prefix(GEN))
-    print('BOTH_RUNTIME_QUALIFICATIONS_TERMINATED; FAILED_AND_NEW_SCOPES_ABSENT',flush=True)
+    print('BOTH_RUNTIME_QUALIFICATIONS_TERMINATED; FAILED_CONSUMED_AND_NEW_SCOPES_ABSENT',flush=True)
     initial=bill(w)
     spend(w,initial,probe)
     plan=plan_for(156873680487,10737419)
