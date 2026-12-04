@@ -54,7 +54,7 @@ def exact_mount(src,dest,deadline,*,readonly):
         raise ValueError('chroot bind mount access differs')
 
 
-def child_setup(hostroot,candidate,companions,deps,donor,tools,seconds,lfs,git):
+def child_setup(hostroot,candidate,companions,deps,donor,tools,seconds,lfs,git,*,verify=False):
     """Exec as PID 1 of a private PID/mount/network namespace."""
     end=monotonic()+seconds
     if os.getpid()!=1:
@@ -79,13 +79,14 @@ def child_setup(hostroot,candidate,companions,deps,donor,tools,seconds,lfs,git):
              '--bounding-set=-sys_admin,-sys_chroot,-sys_ptrace,-sys_rawio,-mknod',
              '--no-new-privs','/bin/bash','-euc',
              'bash /andarium-tools/modal_offline_host.sh /inputs/host "$1"; '
-             'exec python3 -B /andarium-tools/modal_isolated_prepare.py --inside '
+             'exec python3 -B /andarium-tools/modal_isolated_prepare.py "$5" '
              '--seconds "$2" --max-lfs-bytes "$3" --max-git-bytes "$4"',
-             'andarium',HOST_SEAL,str(max(1,int(remaining(end)))),str(lfs),str(git)]
+             'andarium',HOST_SEAL,str(max(1,int(remaining(end)))),str(lfs),str(git),
+             '--verify-inside' if verify else '--inside']
     os.execvpe(command[0],command,ENV)
 
 
-def inside(seconds,lfs,git):
+def inside(seconds,lfs,git,*,verify=False):
     # The actual host bootstrap must have passed the exact base and package
     # checks in the unchanged shell before this entry is reached.
     guard=Guard(seconds,lfs)
@@ -103,7 +104,8 @@ def inside(seconds,lfs,git):
     kernel=COMPANIONS/'kernel'
     proof=COMPANIONS/'proof'
     check_git_root(guard,red,red,PINS['red'])
-    check_git_root(guard,kernarium,kernarium,PINS['kernarium'])
+    if not verify:
+        check_git_root(guard,kernarium,kernarium,PINS['kernarium'])
     # Verify actual installed package versions from each sealed donor .deb,
     # not merely availability of commands or the caller's receipt.
     for line in (DEPS/'host/manifest.txt').read_text().splitlines()[1:]:
@@ -117,18 +119,50 @@ def inside(seconds,lfs,git):
         actual=guard.run(Path('/'),'dpkg-query','-W','-f=${Version}\t${Architecture}\t${db:Status-Abbrev}',package).decode()
         if actual!=values['Version']+'\t'+values['Architecture']+'\tii ':
             raise ValueError('actual installed host package differs: '+package)
-    install_kernel(DEPS/'kernel.tar.gz',kernel,kernarium,int(guard.remaining()))
-    execute(red,kernarium,CANDIDATE,kernel,proof,DEPS/'auxiliary.tar',AUX_SEAL,AUX_BYTES,
-            int(guard.remaining()),lfs,DONOR,'retained-worktree',git)
+    if not verify:
+        install_kernel(DEPS/'kernel.tar.gz',kernel,kernarium,int(guard.remaining()))
+        execute(red,kernarium,CANDIDATE,kernel,proof,DEPS/'auxiliary.tar',AUX_SEAL,AUX_BYTES,
+                int(guard.remaining()),lfs,DONOR,'retained-worktree',git)
     check_prepared(CANDIDATE.parent,phase='source-prepared')
     state=guard.run(Path('/'),'dpkg-query','-W',FORMAT)
     host=hashlib.sha256(b'\n'.join(sorted(state.splitlines()))+b'\n').hexdigest()
+    if verify:
+        expected={'schema':1,'pins':PINS,'dependency_seal':SEAL,'root_seal':ROOT_SEAL,
+                  'kernel_archive_sha256':KERNEL_SHA,'host_package_state_sha256':host}
+        if json.loads(read_bounded_file(COMPANIONS/RECEIPT,4096))!=expected:
+            raise ValueError('restored actual host package receipt mismatch')
+        from modal_offline_producer import verify_restored_source
+        verify_restored_source(red,kernarium,CANDIDATE,kernel,proof,int(guard.remaining()),lfs)
+        print('ISOLATED_RESTORED_ORIGINAL_PRODUCER_PASS host='+host,flush=True)
+        return
     with (COMPANIONS/RECEIPT).open('xb') as f:
         f.write(encode({'schema':1,'pins':PINS,'dependency_seal':SEAL,'root_seal':ROOT_SEAL,
                         'kernel_archive_sha256':KERNEL_SHA,'host_package_state_sha256':host}))
         f.flush()
         os.fsync(f.fileno())
     print('ISOLATED_ORIGINAL_PRODUCER_PASS host='+host,flush=True)
+
+
+def run_isolated(hostroot,candidate,companions,deps,donor,prep_end,lfs,git,*,verify=False):
+    tools=Path(__file__).resolve(strict=True).parent
+    # The original root's package manager installs the sealed package set
+    # before Python exists. All mutable source companion roots are in layer.
+    cmd=['unshare','--mount','--net','--pid','--fork','--kill-child=SIGKILL','--propagation','private',
+         sys.executable,'-B',str(Path(__file__).resolve()),'--child',
+         '--hostroot',str(hostroot),'--candidate',str(candidate),'--companions',str(companions),
+         '--deps',str(deps),'--donor',str(donor),'--tools',str(tools),
+         '--seconds',str(max(1,int(remaining(prep_end)))),'--max-lfs-bytes',str(lfs),'--max-git-bytes',str(git)]
+    if verify:
+        cmd.append('--verify-child')
+    p=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,start_new_session=True,env=ENV)
+    try:
+        if p.wait(timeout=remaining(prep_end))!=0:
+            raise RuntimeError('isolated original producer failed; no publication')
+    except BaseException:
+        if p.poll() is None:
+            os.killpg(p.pid,signal.SIGKILL)
+            p.wait()
+        raise
 
 
 def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,mount,
@@ -163,23 +197,7 @@ def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,moun
     if any((companions/n).exists() or (companions/n).is_symlink() for n in ('kernel','proof',RECEIPT)):
         raise ValueError('nonempty companion output')
     stage(root_input,hostroot,max(1,int(remaining(prep_end))),published_seal=ROOT_SEAL)
-    tools=Path(__file__).resolve(strict=True).parent
-    # The original root's package manager installs the sealed package set
-    # before Python exists. All mutable source companion roots are in layer.
-    cmd=['unshare','--mount','--net','--pid','--fork','--kill-child=SIGKILL','--propagation','private',
-         sys.executable,'-B',str(Path(__file__).resolve()),'--child',
-         '--hostroot',str(hostroot),'--candidate',str(candidate),'--companions',str(companions),
-         '--deps',str(deps),'--donor',str(donor),'--tools',str(tools),
-         '--seconds',str(max(1,int(remaining(prep_end)))),'--max-lfs-bytes',str(lfs),'--max-git-bytes',str(git)]
-    p=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,start_new_session=True,env=ENV)
-    try:
-        if p.wait(timeout=remaining(prep_end))!=0:
-            raise RuntimeError('isolated original producer failed; no publication')
-    except BaseException:
-        if p.poll() is None:
-            os.killpg(p.pid,signal.SIGKILL)
-            p.wait()
-        raise
+    run_isolated(hostroot,candidate,companions,deps,donor,prep_end,lfs,git)
     check_prepared(candidate.parent,phase='source-prepared')
     obj=json.loads(read_bounded_file(companions/RECEIPT,4096))
     host=obj.get('host_package_state_sha256','')
@@ -195,21 +213,68 @@ def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,moun
     seal=publish_detached(mount,generation,ident,image,limits.payload,limits,commit_seconds,deadline)
     print('LAYER_LOCAL_COMMIT_SEAL='+seal,flush=True)
     print('INDEPENDENT_PROVIDER_READBACK_AND_RESTORE_REQUIRED; NO_COMPILE_ADMISSION',flush=True)
+    return ident,seal
+
+
+def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,image,
+                       backing,candidate,deps,donor,limits,seconds,lfs,git):
+    """Fresh disposable restore from independently read persistent chunks.
+
+    The store must be an independent provider reader, not the local publish
+    mount cache. The caller establishes and preserves exact lower image
+    identity and the external hard deadline. No compile admission.
+    """
+    from modal_changed_layer import recover
+    identity(ident)
+    limits.validate()
+    if (ident.get('phase')!='source-prepared' or
+        ident['kernel_sha256']!=KERNEL_SHA or limits.payload!=limits.expanded or
+        type(seconds) is not int or not 0<seconds<=limits.restore_seconds or seconds>1800 or
+        candidate!=CANDIDATE or os.geteuid()!=0):
+        raise ValueError('invalid restored preparation admission')
+    deadline=monotonic()+seconds
+    nonoverlap(root_input,hostroot,lower,image,backing,candidate,deps,donor)
+    if inspect_mount(deps)!=BASELINE:
+        raise ValueError('restored dependency baseline mismatch')
+    if not mounted(lower) or not os.statvfs(lower).f_flag & os.ST_RDONLY:
+        raise ValueError('restored original lower not read-only')
+    fs=os.statvfs(image.parent)
+    if fs.f_bavail*fs.f_frsize<limits.payload+84*GIB:
+        raise ValueError('restore layer plus existing guest reserve unavailable')
+    # Verify every chunk and whole image digest BEFORE exposing it as a mount.
+    recover(store,generation,ident,seal,image,limits.payload,deadline)
+    attach(lower,image,backing,candidate,limits.payload,deadline,fresh=False)
+    companions=real_directory(backing/'companions')
+    try:
+        check_prepared(candidate.parent,phase='source-prepared')
+        expected={'schema':1,'pins':PINS,'dependency_seal':SEAL,'root_seal':ROOT_SEAL,
+                  'kernel_archive_sha256':KERNEL_SHA,
+                  'host_package_state_sha256':ident['toolchain_sha256']}
+        if json.loads(read_bounded_file(companions/RECEIPT,4096))!=expected:
+            raise ValueError('persistent layer companion receipt mismatch')
+        stage(root_input,hostroot,max(1,int(remaining(deadline))),published_seal=ROOT_SEAL)
+        run_isolated(hostroot,candidate,companions,deps,donor,deadline,lfs,git,verify=True)
+    finally:
+        detach(backing,candidate,image,limits.payload,deadline)
+    remaining(deadline)
+    print('ACTUAL_PERSISTENT_CHANGED_LAYER_ORIGINAL_RESTORE_VERIFIED; NO_COMPILE_ADMISSION',flush=True)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--child',action='store_true')
     p.add_argument('--inside',action='store_true')
+    p.add_argument('--verify-child',action='store_true')
+    p.add_argument('--verify-inside',action='store_true')
     for name in ('hostroot','candidate','companions','deps','donor','tools'):
         p.add_argument('--'+name,type=Path)
     p.add_argument('--seconds',type=int,required=True)
     p.add_argument('--max-lfs-bytes',type=int,required=True)
     p.add_argument('--max-git-bytes',type=int,required=True)
     a=p.parse_args()
-    if a.child and not a.inside and all(x is not None for x in (a.hostroot,a.candidate,a.companions,a.deps,a.donor,a.tools)):
-        child_setup(a.hostroot,a.candidate,a.companions,a.deps,a.donor,a.tools,a.seconds,a.max_lfs_bytes,a.max_git_bytes)
-    elif a.inside and not a.child:
-        inside(a.seconds,a.max_lfs_bytes,a.max_git_bytes)
+    if a.child and not (a.inside or a.verify_inside) and all(x is not None for x in (a.hostroot,a.candidate,a.companions,a.deps,a.donor,a.tools)):
+        child_setup(a.hostroot,a.candidate,a.companions,a.deps,a.donor,a.tools,a.seconds,a.max_lfs_bytes,a.max_git_bytes,verify=a.verify_child)
+    elif (a.inside != a.verify_inside) and not (a.child or a.verify_child):
+        inside(a.seconds,a.max_lfs_bytes,a.max_git_bytes,verify=a.verify_inside)
     else:
         p.error('guest internal entry only; external reviewed controller required')

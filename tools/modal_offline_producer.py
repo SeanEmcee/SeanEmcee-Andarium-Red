@@ -98,6 +98,96 @@ def derive(red, helper):
     return script
 
 
+def derive_restored_verifier(red,guard):
+    """Exact original prepared-source branch; cut before compilation."""
+    check_git_root(guard,red,red,RED)
+    original=red/REL
+    raw=guard.git(red,'cat-file','blob','HEAD:'+REL)
+    blob=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+    if (blob!=PRODUCER_BLOB or original.is_symlink() or
+        not original.is_file() or original.read_bytes()!=raw):
+        raise ValueError('original restored-source verifier blob drift')
+    pristine=raw.decode('utf-8')
+    boundary=once(pristine,'\nvariant=user\n')
+    # Preserve every original preflight and final verifier. The strict
+    # mode check precedes the original overlay/init/sync decision.
+    anchor='# A split build must use the same reviewed source and variant in both phases.'
+    at=once(pristine,anchor)
+    mode_gate=(
+        'if (( ! use_prepared_source || source_checkpoint_only || ! diagnostic )) || [[ "$number" != 1001 ]]; then\n'
+        '  echo "ERROR: restored verifier requires exact prepared userdebug build 1001" >&2; exit 1\n'
+        'fi\n')
+    return pristine[:at]+mode_gate+pristine[at:boundary]+(
+        '\necho "ORIGINAL_RESTORED_SOURCE_VERIFIERS_PASS; NO_COMPILATION"\nexit 0\n')
+
+
+def verify_restored_source(red,kernarium,aosp,kernel,proof,seconds,max_lfs_bytes):
+    """Run original prepared marker, kernel, final routes/device and auxiliary verifiers.
+
+    The restored ext4 image is a disposable private copy. The controller
+    independently authenticates the complete persisted image before mount.
+    """
+    from modal_checkpoint_stage import check_prepared
+    from modal_offline_repo import (verify_lfs, manifest_map, verify_manifest_entry,
+                                    MANIFEST_COMMIT, MANIFEST_TREE)
+    from modal_restored_base_verify import verify_projects
+    guard=Guard(seconds,max_lfs_bytes)
+    if aosp!=AOSP or not all(p.is_absolute() for p in (red,kernarium,kernel,proof)):
+        raise ValueError('exact restored source layout required')
+    check_prepared(aosp.parent,phase='source-prepared')
+    # Kernarium is intentionally modified by the original Red integration.
+    # Its base HEAD and Git directory must match, not a false clean-tree gate.
+    real_directory(kernarium)
+    rows=guard.git(kernarium,'rev-parse','--path-format=absolute','--show-toplevel',
+                   '--absolute-git-dir','--git-common-dir','HEAD','HEAD^{tree}').decode().splitlines()
+    if (len(rows)!=5 or Path(rows[0]).resolve(strict=True)!=kernarium or
+        any(not Path(p).resolve(strict=True).is_relative_to(kernarium) for p in rows[1:3]) or
+        rows[3]!=KERNARIUM or rows[4]!='4bbe785cc473594874a0067b6281aa7c9d81f179'):
+        raise ValueError('restored Kernarium base identity differs')
+    control=real_directory(aosp/'.repo')
+    code=real_directory(control/'repo')
+    manifests=real_directory(control/'manifests')
+    check_git_root(guard,code,control,REPO,REPO_TREE)
+    check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
+    verify_manifest_entry(guard,control,manifests)
+    launcher=code/'repo'
+    if launcher.is_symlink() or not launcher.is_file():
+        raise ValueError('actual restored Repo launcher missing')
+    derivative=derive_restored_verifier(red,guard)
+    original=red/REL
+    original_hash=hashlib.sha256(original.read_bytes()).hexdigest()
+    with tempfile.NamedTemporaryFile(mode='w',prefix='.andarium-restored-verifier-',
+                                     suffix='.sh',dir=original.parent,delete=False) as f:
+        f.write(derivative)
+        script=Path(f.name)
+    try:
+        guard.run(red,'bash','-n',str(script))
+        env=guard.env.copy()
+        env.pop('ANDARIUM_ACCESSIBILITY_CACHE',None)
+        env.update(PATH=str(code)+os.pathsep+os.environ.get('PATH',''))
+        subprocess.run(['bash',str(script),str(kernarium),str(aosp),str(kernel),str(proof),
+                        '1001','--jobs','4','--diagnostic-userdebug','--use-prepared-source'],
+                       cwd=red,env=env,stdin=subprocess.DEVNULL,check=True,timeout=guard.remaining())
+    finally:
+        script.unlink()
+        if hashlib.sha256(original.read_bytes()).hexdigest()!=original_hash:
+            raise ValueError('original producer changed during verification')
+    # Original final verifier proves base pins and routed patch identities.
+    # Independently confine every resolved project Git root and verify actual
+    # LFS materialization, including original project object storage.
+    current=manifest_map(guard.run(aosp,sys.executable,'-B',str(launcher),'manifest','-r'))
+    if len(current)!=1239:
+        raise ValueError('restored final manifest count differs')
+    if verify_projects(aosp,current,timeout=guard.remaining())!=1239:
+        raise ValueError('restored project identity count differs')
+    for path in current:
+        verify_lfs(guard,aosp/path,materialize=False,boundary=aosp)
+    check_prepared(aosp.parent,phase='source-prepared')
+    guard.remaining()
+    print('ORIGINAL_RESTORED_SOURCE_AND_LFS_PASS projects=1239 files='+str(guard.files)+
+          ' bytes='+str(guard.bytes)+'; NO_COMPILATION',flush=True)
+
+
 def prepare_inputs(aosp,kernarium,archive,seal,size,seconds,max_lfs_bytes,payload_root,source_layout,max_git_bytes):
     if aosp!=AOSP:
         raise ValueError('candidate must retain the reviewed absolute source path')
