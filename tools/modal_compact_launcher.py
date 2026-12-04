@@ -1,7 +1,7 @@
-"""Dormant compact preparation launcher.
+"""Conditional compact preparation launcher.
 
 No provider access on import or review. The production gate in
-modal_compact_provider remains closed until final activation review.
+modal_compact_provider requires independently authenticated owner admission.
 Never emit recovery-admission pins from this candidate: final dashboard
 capacity evidence and authenticated recovery workflow binding are distinct.
 """
@@ -170,11 +170,9 @@ def reconcile(tx):
 
 
 def launch(tx,root,env,*,fetch=github_json):
-    # This remains deliberately locked in source. Tests substitute inert
-    # fixtures for the gate and the provider; no authorization is consumed.
-    require_runtime_qualification()
     if type(tx) is not CompactTransaction or tx.state!='reviewed':
         raise ValueError('exact unused compact transaction required')
+    tx.verify_activation(fresh=True)
     sb=None;sid=None
     try:
         if dispatch(root,env,fetch=fetch)!=tx.source:
@@ -197,6 +195,7 @@ def launch(tx,root,env,*,fetch=github_json):
         mounts=single_volume_mount(tx.volume,expected_id=tx.volume_id)
         if set(mounts)!={VOLUME_MOUNT} or mounts[VOLUME_MOUNT].object_id!=tx.volume_id:
             raise ValueError('exact single provider root not configured')
+        tx.verify_activation(fresh=True)
         seconds=validate_time(tx)
         # Only one create call. No new app/image/Volume, external network,
         # forwarded secrets, repeated upload, fallback or retry.
@@ -267,11 +266,12 @@ def main(args):
     elif args==['--activation-review']:
         from modal_compact_activation_review import review
         review(root, require_runtime_qualification)
+    elif args==['--admission-check']:
+        require_runtime_qualification(root,os.environ)
+        print('COMPACT_AUTHENTICATED_OWNER_ADMISSION_PASS; NO_PROVIDER_ACCESS',flush=True)
     elif args==['--once']:
-        # Fail before provider import or authorization claim.
-        require_runtime_qualification()
-        from modal_compact_conditional_admission import conditional_admission
-        conditional_admission(root,os.environ)
+        # Independent credential-free check before provider SDK import.
+        require_runtime_qualification(root,os.environ)
         import modal
         # SIGTERM from the outer timeout must enter the same failure cleanup.
         import signal

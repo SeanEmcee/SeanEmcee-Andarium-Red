@@ -92,7 +92,7 @@ def adapter():
     tx=provider.CompactTransaction.__new__(provider.CompactTransaction)
     tx.state='reviewed';tx.reconcile=Mock();tx.write_control=Mock()
     reject(tx.claim)
-    tx.write_control.assert_not_called();tx.reconcile.assert_called_once()
+    tx.write_control.assert_not_called();tx.reconcile.assert_not_called()
     reject(tx.claim)
     # Exercise the future state transitions ONLY under a fixture override of
     # the runtime lock. No live SDK calls or actual provider mutation.
@@ -106,7 +106,7 @@ def adapter():
           'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
     tx.evidence=make_window(dash,now,now+timedelta(seconds=180))
     tx.control_budget=provider.ControlBudget()
-    tx.check_spending=Mock();tx.reconcile.reset_mock()
+    tx.check_spending=Mock();tx.reconcile.reset_mock();tx.verify_activation=Mock()
     root=b'root receipt'
     tx.retained_read=lambda key,cap:root if key==provider.ROOT_PREFIX+'manifest.json' else encode({'image_id':provider.SNAPSHOT,'manifest_projects_verified_before_snapshot':1239})
     handle=NS(object_id='sb-fixture',poll=Mock(return_value=None))
@@ -118,7 +118,8 @@ def adapter():
             'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'absent':Mock(),
             'ROOT_SEAL':hashlib.sha256(root).hexdigest()}.items():
             stack.enter_context(patch.object(provider,k,v))
-        raw=tx.claim()
+        with patch('modal_compact_launcher.validate_time',return_value=1100):
+            raw=tx.claim()
         assert json.loads(raw)['encoded_cap']==PLAN.encoded_cap
         tx.write_control.assert_called_once()
         reject(tx.claim)

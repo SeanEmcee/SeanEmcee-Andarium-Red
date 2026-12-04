@@ -34,10 +34,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # The production lock is checked before provider credentials or SDK
-      # installation; this workflow cannot currently allocate.
+      # Owner activation must authenticate before provider credentials or SDK installation.
       - name: Require separately reviewed production activation
-        run: PYTHONPATH=tools python3 -B -c 'from modal_compact_provider import require_runtime_qualification; require_runtime_qualification()'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 120s python3 -B tools/modal_compact_launcher.py --admission-check
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

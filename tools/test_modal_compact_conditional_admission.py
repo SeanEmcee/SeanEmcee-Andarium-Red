@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import modal_compact_conditional_admission as a
 import modal_compact_launcher as l
+import modal_compact_provider as provider
 from modal_compact_completion import EGRESS_METRIC
 from modal_compact_topology import CompactCapacity,GIB
 from modal_compact_activation_review import ROOT,REPO,BRANCH
@@ -39,6 +40,10 @@ def main():
     candidate=l.git(root,'rev-parse','HEAD').decode().strip()
     a.candidate(root,candidate)
     reject(lambda:l.main(['--once']))
+    reject(lambda:l.main(['--admission-check']))
+    class NoProvider:
+        def __getattr__(self,name):raise AssertionError('provider accessed before admission: '+name)
+    reject(lambda:provider.CompactTransaction(NoProvider(),root,os.environ))
     reject(lambda:a.conditional_admission(root,os.environ))
     with tempfile.TemporaryDirectory(prefix='andarium-admission-fixture-') as td:
         p=Path(td);repo=p/'repo'
@@ -86,6 +91,27 @@ def main():
         def check(env=env,fetch=fetch,ev=None):
             return a.conditional_admission(repo,env,fetch=fetch,fetch_evidence=evidence(specs) if ev is None else ev)
         proof=check()
+        assert a.recheck_admission(repo,env,proof,fresh=True,fetch=fetch)==proof
+        reject(lambda:a.recheck_admission(repo,env,proof|{'run_id':'999'},fresh=True,fetch=fetch))
+        # Exercise owning gate and constructor on real Git fixtures, with
+        # inert authenticated GitHub responses. Invalid records must stop
+        # even a provider whose every attribute would raise AssertionError.
+        real_gate=a.conditional_admission
+        with patch.object(a,'conditional_admission',side_effect=lambda r,e:real_gate(r,e,fetch=fetch,fetch_evidence=evidence(specs))):
+            assert provider.require_runtime_qualification(repo,env)==proof
+            reject(lambda:provider.CompactTransaction(NoProvider(),repo,env|{'GITHUB_ACTOR':'other'}))
+        badtx=provider.CompactTransaction.__new__(provider.CompactTransaction)
+        badtx.state='reviewed';badtx.modal=NoProvider()
+        reject(badtx.claim)
+        assert badtx.state=='failed'
+        badtx.state='reviewed'
+        reject(lambda:l.launch(badtx,repo,env))
+        badtx.state='claimed'
+        reject(lambda:badtx.bind_existing_writer('sb-fixture'))
+        badtx.state='bound'
+        reject(lambda:provider.execute_bound(badtx,l.PHASES))
+        badtx.state='bound'
+        reject(lambda:badtx.finish({}))
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
         for rid in (*[item[0] for item in a.PRIOR],1111):
             reject(lambda:check(ev=evidence(specs,bad=rid)))
@@ -95,6 +121,7 @@ def main():
         reject(lambda:check(fetch=lambda path:fetch(path) if '/actions/' in path else ref|{'object':{'sha':parent,'type':'commit'}}))
         (repo/'untracked-fixture').write_text('unexpected')
         reject(check)
+        reject(lambda:a.recheck_admission(repo,env,proof,fresh=True,fetch=fetch))
         (repo/'untracked-fixture').unlink()
         current2,env2,fetch2,*_=setup(candidate,approval(candidate))
         reject(lambda:check(env=env2,fetch=fetch2))

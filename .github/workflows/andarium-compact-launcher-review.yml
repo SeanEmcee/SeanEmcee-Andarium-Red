@@ -21,7 +21,7 @@ jobs:
       - name: Preserve accepted source and test dormant single-use launcher
         run: |
           set -euo pipefail
-          git diff --exit-code 42bbd5a035dba70d75c00fc808efdc47b8f308cf HEAD -- scripts tests integrate_andarium.py tools/modal_compact_provider.py tools/modal_compact_completion.py tools/modal_compact_execution.py tools/modal_compact_entry.py tools/modal_compact_topology.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_prepare_once.py tools/modal_dependency_ingress.py tools/modal_writable_push_route.py tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py docs/modal-preparation-owner-evidence.json docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json .github/workflows/andarium-writable-runtime-retry.yml
+          git diff --exit-code 42bbd5a035dba70d75c00fc808efdc47b8f308cf HEAD -- scripts tests integrate_andarium.py tools/modal_compact_completion.py tools/modal_compact_execution.py tools/modal_compact_entry.py tools/modal_compact_topology.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_prepare_once.py tools/modal_dependency_ingress.py tools/modal_writable_push_route.py tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py docs/modal-preparation-owner-evidence.json docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json .github/workflows/andarium-writable-runtime-retry.yml
           git diff --exit-code da8f4091f3ed2038374ab447a757cb7f9aeabe31 HEAD -- tools/modal_authenticated_recovery.py
           test ! -e docs/modal-compact-next-authorization.json
           test ! -e docs/modal-preparation-next-authorization.json

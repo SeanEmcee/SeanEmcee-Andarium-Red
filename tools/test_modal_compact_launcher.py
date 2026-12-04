@@ -135,6 +135,7 @@ def fixture(mode):
         if mode=='bind':raise ValueError('binding failed')
         tx.state='bound';tx.writer_id=sid
     tx.claim=Mock(side_effect=claim);tx.bind_existing_writer=Mock(side_effect=bind)
+    tx.verify_activation=Mock()
     tx.terminated=Mock(side_effect=lambda:sb.poll() is not None and not active)
     pins={'source':tx.source,'generation':l.GEN,'attempt_sha256':'b'*64,'result_sha256':'c'*64}
     def execute(tx0,budget):

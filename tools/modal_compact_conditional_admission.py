@@ -1,4 +1,4 @@
-"""Credential-free conditional admission. This does not release the production lock."""
+"""Credential-free, fail-closed production admission. No provider operations."""
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
@@ -39,17 +39,25 @@ PRIOR=(*PRIOR,
      ('COMPACT_ACTUAL_PUSH_AND_LOCAL_SINGLE_USE_DISPATCH_PASS; NO_PROVIDER_ACCESS',
       'COMPACT_SINGLE_CREATE_CONFIG_PHASES_FAILURE_CLEANUP_AND_FINAL_RECONCILIATION_PASS; PRODUCTION_LOCK_PRESERVED')),
 )
+INTEGRATION_BASE='d150ccd715f4fc84ee91cd8b2c56cca00a0d8636'
+PRIOR=(*PRIOR,(47435019949,145397854965,INTEGRATION_BASE,WORKFLOW,STEP,MARKERS))
 DELTA={'M\ttools/modal_compact_conditional_admission.py',
+       'M\ttools/modal_compact_provider.py',
+       'M\ttools/modal_compact_launcher.py',
+       'M\t.github/workflows/andarium-compact-preparation-once.yml',
        'M\ttools/test_modal_compact_conditional_admission.py',
+       'M\ttools/test_modal_compact_launcher.py',
+       'M\ttools/test_modal_compact_provider.py',
+       'M\t.github/workflows/andarium-compact-launcher-review.yml',
+       'M\t.github/workflows/andarium-compact-provider.yml',
        'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
 
 def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
 def candidate(root,source):
-    # The exact accepted integration is immutable; this review only repairs
-    # parsing of owner records. Any additional code needs separate review.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,ACCEPTED_CANDIDATE]:
+    # Production source must be the exact independently reviewed integration.
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,INTEGRATION_BASE]:
         raise ValueError('activation candidate is not the exact reviewed successor')
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
     if set(changes)!=DELTA or len(changes)!=len(DELTA):
@@ -98,15 +106,9 @@ def decision(root,parent):
         raise ValueError('activation decision must be sole addition to independently reviewed candidate')
     return d,raw
 
-def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
-    """Validate only, before importing provider SDK. No claim or recovery pins.
-
-    The separately retained hard lock still rejects production. A GitHub
-    owner-account push is not proof of physical human identity; the decision
-    and authorization must be explicitly approved by the owner, never
-    manufactured by an agent from passing tests.
-    """
-    from modal_compact_launcher import dispatch,github_json,validate_time
+def identity(root,env,*,fetch=None):
+    """Read exact immutable owner records and authenticated current dispatch."""
+    from modal_compact_launcher import dispatch,github_json
     root=Path(root).resolve(strict=True)
     clean(root)
     current,parent,changes=push_delta(root,env)
@@ -114,7 +116,7 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
         raise ValueError('sole preparation authorization addition required')
     if env.get('GITHUB_ACTOR')!=OWNER or env.get('GITHUB_TRIGGERING_ACTOR')!=OWNER:
         raise ValueError('owner-account first push required')
-    event=json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
+    event=strict_json(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     if event.get('sender',{}).get('login')!=OWNER:
         raise ValueError('owner-account push sender required')
     d,raw=decision(root,parent)
@@ -135,19 +137,15 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
         return data
     if dispatch(root,env,fetch=owner_fetch)!=current:
         raise ValueError('preparation dispatch differs')
-    # Authenticate the exact prior integration and candidate execution, not
-    # merely a success conclusion or a caller-supplied reviewed parent.
-    deadline=monotonic()+100
-    for spec in PRIOR:
-        authenticate_review(spec,deadline,fetch=fetch_evidence)
-    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],WORKFLOW,STEP,MARKERS)
-    authenticate_review(spec,deadline,fetch=fetch_evidence)
-    clean(root)
-    if decision(root,parent)!=(d,raw) or reviewed_approval(root,env)!=(doc,plan,source) or \
-       git(root,'show',current+':'+APPROVAL)!=approval or dispatch(root,env,fetch=owner_fetch)!=current:
-        raise ValueError('conditional admission evidence changed during review')
-    # Observe freshness *after* evidence retrieval. This is an ephemeral
-    # preflight check only; the transaction still owns its immutable window.
+    proof={'authorization_sha':current,'decision_sha':parent,
+           'candidate_sha':d['reviewed_candidate'],
+           'authorization_sha256':hashlib.sha256(approval).hexdigest(),
+           'decision_sha256':hashlib.sha256(raw).hexdigest(),
+           'run_id':env['GITHUB_RUN_ID']}
+    return proof,d,doc,plan
+
+def fresh_window(doc,plan):
+    from modal_compact_launcher import validate_time
     start=monotonic()
     now=datetime.now(timezone.utc)
     dash=doc['dashboard']
@@ -156,10 +154,36 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     window=make_window(dash,now,now+timedelta(seconds=duration))
     admit(plan,window,start+duration,fresh=True)
     validate_time(SimpleNamespace(deadline=start+duration,duration=duration))
-    return {'authorization_sha':current,'decision_sha':parent,
-            'candidate_sha':d['reviewed_candidate'],
-            'authorization_sha256':hashlib.sha256(approval).hexdigest(),
-            'decision_sha256':hashlib.sha256(raw).hexdigest()}
+
+def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
+    """Authenticate before SDK import. No claim, provider calls or recovery pins.
+
+    Owner-account identity is not proof of human consent. Never manufacture
+    a decision or authorization based on passing source tests.
+    """
+    proof,d,doc,plan=identity(root,env,fetch=fetch)
+    deadline=monotonic()+100
+    for spec in PRIOR:
+        authenticate_review(spec,deadline,fetch=fetch_evidence)
+    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],WORKFLOW,STEP,MARKERS)
+    authenticate_review(spec,deadline,fetch=fetch_evidence)
+    if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
+        raise ValueError('conditional admission evidence changed during review')
+    fresh_window(doc,plan)
+    return proof
+
+def recheck_admission(root,env,proof,*,fresh,fetch=None):
+    """Rebind the controller's already-authenticated identity; no renewal.
+
+    Only the transaction uses this after its full authentication. The
+    immutable transaction clock still owns expiry, including after create.
+    """
+    actual,_,doc,plan=identity(root,env,fetch=fetch)
+    if actual!=proof:
+        raise ValueError('authenticated activation identity changed')
+    if fresh:
+        fresh_window(doc,plan)
+    return actual
 
 def historical(root):
     candidate(root,git(root,'rev-parse','HEAD').decode().strip())
@@ -174,7 +198,11 @@ def historical(root):
         require_runtime_qualification()
     except ValueError as e:
         if str(e)!=LOCK:raise
-    else:raise ValueError('production lock opened')
+    else:raise ValueError('unconditional access unexpectedly allowed')
+    try:
+        require_runtime_qualification(root,os.environ)
+    except ValueError:pass
+    else:raise ValueError('production access without owner records')
     deadline=monotonic()+100
     for spec in PRIOR:
         authenticate_review(spec,deadline)

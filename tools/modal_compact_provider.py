@@ -206,11 +206,12 @@ def verify_runtime_bindings(modal,volume,readonly,writable,read):
     verify_retained_manifest(raw,writable)
 
 
-def require_runtime_qualification():
-    # Owner has clarified the dashboard metric; conservative four-transfer
-    # reservation remains. No production launcher may run until exact
-    # configuration, single-use dispatch and final reconciliation are wired.
-    raise ValueError('compact launcher and final workspace admission integration unverified')
+def require_runtime_qualification(root=None,env=None):
+    """No ambient approval, no provider access; authenticate exact owner records."""
+    if root is None or env is None:
+        raise ValueError('compact launcher and final workspace admission integration unverified')
+    from modal_compact_conditional_admission import conditional_admission
+    return conditional_admission(root,env)
 
 
 class CompactTransaction:
@@ -221,7 +222,17 @@ class CompactTransaction:
     the active workflow until actual runtime and metering are qualified.
     """
     def __init__(self,modal,root,env):
+        # Direct construction must never bypass the credential-free gate.
+        proof=require_runtime_qualification(root,env)
         doc,plan,source=reviewed_approval(root,env)
+        if proof['authorization_sha']!=source:
+            raise ValueError('transaction source differs from authenticated admission')
+        self._activation=tuple(sorted(proof.items()))
+        # Retain only dispatch identity, never provider or GitHub credentials.
+        self._activation_env={k:env[k] for k in ('GITHUB_ACTIONS','GITHUB_REPOSITORY','GITHUB_REF',
+            'GITHUB_EVENT_NAME','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_EVENT_PATH','GITHUB_RUN_ID',
+            'GITHUB_ACTOR','GITHUB_TRIGGERING_ACTOR')}
+        self._admitted_plan=plan
         evidence=doc['dashboard']
         start=monotonic()
         now=datetime.now(timezone.utc)
@@ -245,6 +256,7 @@ class CompactTransaction:
         self.source_root=Path(root).resolve(strict=True)
         self.duration=duration;self.deadline=deadline
         self.state='reviewed';self.writer_id=None
+        self.verify_activation(fresh=True)
         self.workspace=modal.Workspace.from_context();self.workspace.hydrate()
         if self.workspace.name!='seanemcee':
             raise ValueError('workspace identity mismatch')
@@ -262,6 +274,19 @@ class CompactTransaction:
         self.control_budget.charge(4*1024**2+12*1024**2)
         verify_runtime_bindings(modal,self.volume,self.readonly_runtime,self.writable_runtime,self.retained_read)
         self.check_spending()
+
+    def verify_activation(self,*,fresh):
+        from modal_compact_conditional_admission import recheck_admission
+        if not hasattr(self,'_activation') or not hasattr(self,'_activation_env'):
+            raise ValueError('transaction has no authenticated activation')
+        proof=dict(self._activation)
+        if proof.get('authorization_sha')!=self.source:
+            raise ValueError('transaction source differs from authenticated activation')
+        recheck_admission(self.source_root,self._activation_env,proof,fresh=fresh)
+        from modal_dependency_ingress import encode
+        if self.plan!=self._admitted_plan or encode(self.evidence)!=self._window_bytes:
+            raise ValueError('admitted capacity or dashboard window mutated')
+        admit(self.plan,self.evidence,self.deadline,fresh=fresh)
 
     def check_spending(self):
         remaining(self.deadline)
@@ -295,8 +320,9 @@ class CompactTransaction:
         if self.state!='reviewed':
             raise ValueError('compact authorization already consumed')
         self.state='failed'
+        # Invalid authority must fail without even reconciliation provider calls.
+        self.verify_activation(fresh=True)
         try:
-            require_runtime_qualification()
             admit(self.plan,self.evidence,self.deadline,fresh=True)
             self.check_spending()
             verify_idle()
@@ -314,6 +340,9 @@ class CompactTransaction:
             self.check_spending()
             verify_idle()
             admit(self.plan,self.evidence,self.deadline,fresh=True)
+            self.verify_activation(fresh=True)
+            from modal_compact_launcher import validate_time
+            validate_time(self)
             self.write_control(control(GEN)+'attempt.json',raw,4096)
             self.check_spending()
             verify_idle()
@@ -329,6 +358,7 @@ class CompactTransaction:
         self.state='failed'
         if not isinstance(writer_id,str) or not re.fullmatch(r'sb-[A-Za-z0-9]+',writer_id):
             raise ValueError('exact provider writer identity required')
+        self.verify_activation(fresh=False)
         try:
             self.check_spending()
             handle=self.modal.Sandbox.from_id(writer_id)
@@ -354,6 +384,7 @@ class CompactTransaction:
         if self.state!='bound':
             raise ValueError('compact writer not bound or already completed')
         self.state='failed'
+        self.verify_activation(fresh=False)
         checked=False
         def reconcile_once():
             nonlocal checked
@@ -396,9 +427,9 @@ def execute_bound(tx,budget):
     controller must prove the bound writer's provider configuration and use
     the external hard deadline. No binary export or second VM.
     """
-    require_runtime_qualification()
     if type(tx) is not CompactTransaction or tx.state!='bound':
         raise ValueError('exact single bound compact writer required')
+    tx.verify_activation(fresh=False)
     from modal_compact_execution import source_bundle,stage_and_execute
     from modal_compact_runtime import PhaseBudget
     if type(budget) is not PhaseBudget:
