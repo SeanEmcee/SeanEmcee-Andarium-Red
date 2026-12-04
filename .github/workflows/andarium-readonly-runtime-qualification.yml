@@ -1,0 +1,45 @@
+name: Andarium Red - one read-only runtime qualification
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-readonly-runtime-qualification.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  qualification:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Protect existing source and exercise exact single-use configuration without credentials
+        run: |
+          set -euo pipefail
+          git diff --exit-code f4db0f8c34c785789abd11f36de4e2fd2557aeae HEAD -- scripts tests integrate_andarium.py tools/modal_prepare_once.py tools/modal_compact_provider.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_compact_execution.py tools/modal_compact_completion.py tools/modal_compact_topology.py .github/workflows/andarium-modal-preparation-once.yml docs/modal-preparation-owner-evidence.json
+          test ! -e docs/modal-preparation-next-authorization.json
+          test ! -e docs/modal-compact-next-authorization.json
+          python3 -m py_compile tools/modal_readonly_runtime_qualification.py tools/modal_readonly_runtime_probe.py
+          timeout 30s python3 -B tools/modal_readonly_runtime_qualification.py --selftest
+      - name: Install hash-verified existing SDK
+        run: |
+          set -euo pipefail
+          python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          python -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: One five-minute read-only VM after final authenticated admission
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 420s python3 -B tools/modal_readonly_runtime_qualification.py --once
