@@ -66,23 +66,12 @@ EXTRA=(
         'FAILED_PREPARATION_RESULT_ABSENT','FAILED_PREPARATION_MANIFEST_ABSENT',
         'FAILED_COMPACT_READ_ONLY_DIAGNOSIS_COMPLETE; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
 )
-DELTA={'M\ttools/modal_compact_completion.py',
-       'M\ttools/modal_compact_provider.py',
-       'M\ttools/modal_compact_execution.py',
-       'M\ttools/modal_compact_launcher.py',
-       'M\ttools/modal_compact_acceptance.py',
-       'M\ttools/modal_authenticated_recovery.py',
-       'M\t.github/workflows/andarium-compact-preparation-once.yml',
-       'M\t.github/workflows/andarium-compact-acceptance.yml',
-       'M\ttools/modal_source_prep_admission_evidence.py',
+REVIEWED_RETRY='9b326a76ea12a9baa38b5f7bd6fb3a50751904d9'
+PRIOR=(*PRIOR,(47440340672,145416126307,REVIEWED_RETRY,WORKFLOW,STEP,MARKERS))
+# Only the stale historical review guard and its exact source-candidate
+# successor binding may change after the already qualified retry integration.
+DELTA={'M\t.github/workflows/andarium-readonly-runtime-evidence.yml',
        'M\ttools/modal_compact_conditional_admission.py',
-       'M\ttools/test_modal_compact_conditional_admission.py',
-       'M\ttools/test_modal_compact_provider.py',
-       'M\ttools/test_modal_compact_acceptance_adapter.py',
-       'M\t.github/workflows/andarium-compact-conditional-admission-review.yml',
-       'M\t.github/workflows/andarium-compact-launcher-review.yml',
-       'M\t.github/workflows/andarium-compact-provider.yml',
-       'M\t.github/workflows/andarium-compact-acceptance-review.yml',
        'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
 
 def authenticate_retry_evidence(deadline,fetch):
@@ -105,7 +94,7 @@ def sha(value):
 
 def candidate(root,source):
     # Production source must be the exact independently reviewed integration.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,RETRY_BASE]:
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,REVIEWED_RETRY]:
         raise ValueError('activation candidate is not the exact reviewed successor')
     verify_consumed_source(root,source)
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
