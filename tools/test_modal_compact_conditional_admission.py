@@ -47,7 +47,7 @@ def main():
         l.git(repo,'config','user.name','Local fixture')
         def checkout(ref):l.git(repo,'checkout','--quiet','--detach',ref)
         def commit(path,obj):
-            (repo/path).write_text(json.dumps(obj))
+            (repo/path).write_text(obj if isinstance(obj,str) else json.dumps(obj))
             l.git(repo,'add','--',path)
             l.git(repo,'commit','--quiet','-m','Local only synthetic fixture')
             return l.git(repo,'rev-parse','HEAD').decode().strip()
@@ -87,7 +87,7 @@ def main():
             return a.conditional_admission(repo,env,fetch=fetch,fetch_evidence=evidence(specs) if ev is None else ev)
         proof=check()
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
-        for rid in (47432982673,47432981385,1111):
+        for rid in (*[item[0] for item in a.PRIOR],1111):
             reject(lambda:check(ev=evidence(specs,bad=rid)))
         reject(lambda:check(env=env|{'GITHUB_ACTOR':'other'}))
         reject(lambda:check(env=env|{'GITHUB_TRIGGERING_ACTOR':'other'}))
@@ -104,6 +104,24 @@ def main():
             wrong=commit(a.DECISION,d|change)
             _,e,f,*_=setup(wrong,approval(wrong))
             reject(lambda:check(env=e,fetch=f))
+        # Reproduce the old last-key-wins acceptance using actual sole-addition
+        # Git fixtures, then require the exact new rejection reason.
+        def reject_ambiguous(fn):
+            try:fn()
+            except ValueError as exc:
+                assert str(exc).startswith('duplicate key in owner record: '),str(exc)
+            else:raise AssertionError('ambiguous owner record accepted')
+        checkout(candidate)
+        ambiguous='{"exclusive_workspace":false,'+json.dumps(d)[1:]
+        assert json.loads(ambiguous)==d
+        wrong=commit(a.DECISION,ambiguous)
+        _,e,f,*_=setup(wrong,approval(wrong))
+        reject_ambiguous(lambda:check(env=e,fetch=f))
+        doc=approval(parent)
+        ambiguous=json.dumps(doc).replace('"outstanding_egress": 0','"outstanding_egress": 1073741824, "outstanding_egress": 0')
+        assert ambiguous!=json.dumps(doc) and json.loads(ambiguous)==doc
+        _,e,f,*_=setup(parent,ambiguous)
+        reject_ambiguous(lambda:check(env=e,fetch=f))
         stale=dash()|{'observed_utc':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()}
         _,e,f,*_=setup(parent,approval(parent,stale))
         reject(lambda:check(env=e,fetch=f))

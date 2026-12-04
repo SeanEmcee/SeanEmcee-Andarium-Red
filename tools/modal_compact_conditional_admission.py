@@ -31,26 +31,43 @@ PRIOR=(
      ('COMPACT_ACTUAL_PUSH_AND_LOCAL_SINGLE_USE_DISPATCH_PASS; NO_PROVIDER_ACCESS',
       'COMPACT_SINGLE_CREATE_CONFIG_PHASES_FAILURE_CLEANUP_AND_FINAL_RECONCILIATION_PASS; PRODUCTION_LOCK_PRESERVED')),
 )
-LAUNCHER='tools/modal_compact_launcher.py'
-OLD="        dispatch(root,os.environ)\n        import modal\n"
-NEW="        from modal_compact_conditional_admission import conditional_admission\n        conditional_admission(root,os.environ)\n        import modal\n"
-DELTA={'M\t'+LAUNCHER,'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md',
-       'A\ttools/modal_compact_conditional_admission.py',
-       'A\ttools/test_modal_compact_conditional_admission.py',
-       'A\t.github/workflows/'+WORKFLOW}
+ACCEPTED_CANDIDATE='83e2ba42dba273630e6eb5626dabe6e522944d51'
+PRIOR=(*PRIOR,
+    (47433824713,145393774923,ACCEPTED_CANDIDATE,WORKFLOW,STEP,MARKERS),
+    (47433824533,145393774796,ACCEPTED_CANDIDATE,'andarium-compact-launcher-review.yml',
+     'Preserve accepted source and test dormant single-use launcher',
+     ('COMPACT_ACTUAL_PUSH_AND_LOCAL_SINGLE_USE_DISPATCH_PASS; NO_PROVIDER_ACCESS',
+      'COMPACT_SINGLE_CREATE_CONFIG_PHASES_FAILURE_CLEANUP_AND_FINAL_RECONCILIATION_PASS; PRODUCTION_LOCK_PRESERVED')),
+)
+DELTA={'M\ttools/modal_compact_conditional_admission.py',
+       'M\ttools/test_modal_compact_conditional_admission.py',
+       'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
 
 def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
 def candidate(root,source):
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,BASE]:
+    # The exact accepted integration is immutable; this review only repairs
+    # parsing of owner records. Any additional code needs separate review.
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,ACCEPTED_CANDIDATE]:
         raise ValueError('activation candidate is not the exact reviewed successor')
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
     if set(changes)!=DELTA or len(changes)!=len(DELTA):
         raise ValueError('activation candidate contains unrelated changes')
-    original=git(root,'show',BASE+':'+LAUNCHER).decode()
-    if original.count(OLD)!=1 or git(root,'show',source+':'+LAUNCHER).decode()!=original.replace(OLD,NEW):
-        raise ValueError('activation candidate changed production launcher beyond conditional gate')
+
+def strict_json(raw):
+    # JSON's default last-key-wins behavior is unsuitable for an immutable
+    # decision or capacity reservation. Reject ambiguity at every depth.
+    def pairs(items):
+        out={}
+        for key,value in items:
+            if key in out:
+                raise ValueError('duplicate key in owner record: '+key)
+            out[key]=value
+        return out
+    def nonfinite(value):
+        raise ValueError('nonfinite value in owner record: '+value)
+    return json.loads(raw,object_pairs_hook=pairs,parse_constant=nonfinite)
 
 def clean(root):
     if git(root,'status','--porcelain','--untracked-files=all'):
@@ -65,7 +82,7 @@ def decision(root,parent):
     if path.is_symlink() or not path.is_file() or path.resolve(strict=True)!=path or not 0<path.stat().st_size<=4096:
         raise ValueError('separate owner activation decision required')
     raw=path.read_bytes()
-    d=json.loads(raw)
+    d=strict_json(raw)
     keys={'schema','reviewed_candidate','review_run_id','review_job_id','production_activation_approved',
           'exclusive_workspace','egress_metric'}
     if not isinstance(d,dict) or set(d)!=keys or type(d['schema']) is not int or d['schema']!=1 or \
@@ -103,6 +120,8 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     d,raw=decision(root,parent)
     doc,plan,source=reviewed_approval(root,env)
     approval=git(root,'show',current+':'+APPROVAL)
+    if strict_json(approval)!=doc:
+        raise ValueError('owner authorization decoding differs')
     if source!=current or doc['reviewed_source']!=parent:
         raise ValueError('authorization not bound to activation decision')
     remote=github_json if fetch is None else fetch
