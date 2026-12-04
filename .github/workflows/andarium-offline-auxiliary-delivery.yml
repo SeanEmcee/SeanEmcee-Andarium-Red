@@ -1,0 +1,49 @@
+name: Andarium Red - actual bounded auxiliary dependency delivery
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-offline-auxiliary-delivery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preserve original producer and materialize actual upstream auxiliary inputs
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git "$RUNNER_TEMP/Kernarium"
+          git -C "$RUNNER_TEMP/Kernarium" checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+          python3 tools/modal_auxiliary_materialize.py --kernarium "$RUNNER_TEMP/Kernarium" --workspace "$RUNNER_TEMP/auxiliary-mesa" --kind mesa
+          python3 tools/modal_auxiliary_materialize.py --kernarium "$RUNNER_TEMP/Kernarium" --workspace "$RUNNER_TEMP/auxiliary-accessibility" --kind accessibility
+      - name: Deliver full actual auxiliary pack to fresh disposable candidate, no cache or provider writes
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actual-auxiliary.tar"
+          tar --format=pax --sort=name --pax-option=delete=atime,delete=ctime --xattrs --acls --selinux -cf "$archive" -C "$RUNNER_TEMP" auxiliary-mesa auxiliary-accessibility
+          size="$(stat -c %s "$archive")"
+          seal="$(sha256sum "$archive" | cut -d' ' -f1)"
+          mkdir -p "$RUNNER_TEMP/candidate/.repo" "$RUNNER_TEMP/candidate/external"
+          chmod a-w "$archive"
+          export GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
+          timeout 180s python3 tools/modal_auxiliary_pack.py --archive "$archive" --deliver-to "$RUNNER_TEMP/candidate" --kernarium "$RUNNER_TEMP/Kernarium" --seal "$seal" --bytes "$size" --seconds 170
+          test ! -e "$RUNNER_TEMP/candidate/.andarium-red-source-checkpoint.json"
+          if timeout 10s python3 tools/modal_auxiliary_pack.py --archive "$archive" --deliver-to "$RUNNER_TEMP/candidate" --kernarium "$RUNNER_TEMP/Kernarium" --seal "$seal" --bytes "$size" --seconds 9; then
+            echo "ERROR: existing pinned source was replaceable" >&2
+            exit 1
+          fi
+          python3 "$RUNNER_TEMP/Kernarium/android/lineage-24/tools/verify-mesa-venus-source.py" --android-root "$RUNNER_TEMP/Kernarium/android/lineage-24" --aosp-source "$RUNNER_TEMP/candidate"
+          python3 "$RUNNER_TEMP/Kernarium/android/lineage-24/tools/verify-accessibility-source.py" --android-root "$RUNNER_TEMP/Kernarium/android/lineage-24" --aosp-source "$RUNNER_TEMP/candidate"
+          echo ACTUAL_DEPENDENCY_DELIVERY_AND_NO_REPLACEMENT_PASS
