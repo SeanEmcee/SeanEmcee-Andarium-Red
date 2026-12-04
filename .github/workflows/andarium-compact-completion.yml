@@ -1,0 +1,28 @@
+name: Andarium Red - compact completion and runtime wiring
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-completion.yml','tools/test_modal_compact_completion.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Protect original inputs and qualify new compact transaction without provider credentials
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code fcba6804f1ac7abecba1e415a468643304e7b5d4 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_prepare_guest.py tools/modal_compact_layer.py tools/modal_compact_topology.py tools/modal_authenticated_recovery.py tools/modal_checkpoint_transport.py tools/modal_changed_layer.py tools/modal_next_preparation_admission.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_compact_completion.py tools/modal_compact_runtime.py tools/modal_companion_sources.py tools/modal_isolated_prepare.py tools/test_modal_compact_completion.py
+          timeout 90s python3 -B tools/test_modal_compact_completion.py

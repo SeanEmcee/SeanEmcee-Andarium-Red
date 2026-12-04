@@ -193,7 +193,7 @@ def run_isolated(hostroot,candidate,companions,deps,donor,prep_end,lfs,git,*,ver
 
 
 def prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,donor,
-                     size,prep_end,lfs,git,*,companion_donor=None):
+                     size,prep_end,lfs,git,*,companion_donor=None,companion_gitdirs=None):
     """Prepare and detach one bounded image; no persistence access required."""
     remaining(prep_end)
     if candidate!=CANDIDATE or os.geteuid()!=0:
@@ -205,6 +205,16 @@ def prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,dono
         raise ValueError('host input baseline drift')
     validate_preparation_layer(lower,image,backing,candidate,size,prep_end,lfs,git)
     companions=real_directory(backing/'companions')
+    if companion_donor is not None and companion_gitdirs is not None:
+        raise ValueError('ambiguous companion donor scope')
+    if companion_gitdirs is not None:
+        from modal_companion_sources import stage_retained_paths
+        if type(companion_gitdirs) is not dict:
+            raise ValueError('explicit companion donor map required')
+        nonoverlap(*writable,*companion_gitdirs.values())
+        verify_immutable_inputs(*companion_gitdirs.values())
+        stage_retained_paths(companion_gitdirs,companions,prep_end)
+        validate_preparation_layer(lower,image,backing,candidate,size,prep_end,lfs,git)
     if companion_donor is not None:
         nonoverlap(companion_donor,*writable)
         verify_immutable_inputs(companion_donor)

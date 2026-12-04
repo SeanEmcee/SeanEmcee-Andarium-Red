@@ -102,13 +102,28 @@ def stage_retained(donor,companions,deadline):
     real_directory(companions)
     if not os.statvfs(donor).f_flag & os.ST_RDONLY:
         raise ValueError('retained source mount must be read-only')
-    guard=Guard(max(1,int(deadline-monotonic())),1)
+    stage_retained_paths({name:donor/pin[0] for name,pin in PINS.items()},
+                         companions,deadline)
+
+
+def stage_retained_paths(gitdirs,companions,deadline):
+    """Admit exact independent read-only Git donor views, not a Volume root."""
+    from modal_changed_layer import nonoverlap, remaining
+    if type(gitdirs) is not dict or set(gitdirs)!=set(PINS):
+        raise ValueError('both exact companion Git donors required')
+    real_directory(companions)
+    for path in gitdirs.values():
+        real_directory(path)
+        if not os.statvfs(path).f_flag & os.ST_RDONLY:
+            raise ValueError('companion Git donor must be read-only')
+    nonoverlap(companions,*gitdirs.values())
+    guard=Guard(max(1,int(remaining(deadline))),1)
     total=0
     for name,pin in PINS.items():
-        gitdir=real_directory(donor/pin[0])
-        total+=stage_one(guard,gitdir,companions/name,pin)
+        total+=stage_one(guard,gitdirs[name],companions/name,pin)
         if total>CAP:
             raise ValueError('aggregate companion checkout reservation exceeded')
+        remaining(deadline)
     print('ACTUAL_BOTH_COMPANIONS_STAGED_BYTES='+str(total),flush=True)
 
 
