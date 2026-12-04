@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "reviewed_source": "2f8680f587ab5b500da2b3235faba4fd2f40654f",
+  "generation": "layer-compact-dedup-20261204-preparation-fourth-once",
+  "volume_id": "vo-qMUpcfTdKql3qArt9rksTX",
+  "authorized_vm_count": 1,
+  "max_seconds": 1800,
+  "max_credit_usd": 3,
+  "out_of_pocket_limit_usd": 0,
+  "capacity": {
+    "encoded_cap": 234881024,
+    "storage_used": 156873680487,
+    "outstanding_storage": 536870912,
+    "egress_used": 10737419,
+    "outstanding_egress": 16777216
+  },
+  "dashboard": {
+    "workspace": "seanemcee",
+    "observed_utc": "2026-12-04T23:54:00+00:00",
+    "storage_upper_bytes": 156873680487,
+    "egress_upper_bytes": 10737419,
+    "storage_allowance_bytes": 1099511627776,
+    "egress_allowance_bytes": 1099511627776,
+    "included_compute_usd": 30,
+    "monthly_limit_usd": 30,
+    "out_of_pocket_limit_usd": 0
+  }
+}
