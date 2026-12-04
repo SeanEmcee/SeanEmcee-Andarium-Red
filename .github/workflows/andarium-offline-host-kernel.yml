@@ -1,0 +1,73 @@
+name: Andarium Red - actual offline host bootstrap and pinned kernel delivery
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-offline-host-kernel.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  inputs:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected source and verify offline input code
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 -m py_compile tools/modal_offline_kernel.py
+          bash -n tools/modal_offline_host.sh
+      - name: Acquire bounded signed Debian dependencies from exact qualified base
+        run: |
+          set -euo pipefail
+          base=debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+          docker pull --platform linux/amd64 "$base"
+          mkdir "$RUNNER_TEMP/host-donor"
+          docker run --rm --platform linux/amd64 -v "$RUNNER_TEMP/host-donor:/donor" "$base" bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            base_hash="$(dpkg-query -W -f='"'"'${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n'"'"' | LC_ALL=C sort | sha256sum | cut -d" " -f1)"
+            source=/etc/apt/sources.list.d/debian.sources
+            grep -Fx "Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg" "$source"
+            sed -i "s/^Components: main$/Components: main contrib/" "$source"
+            apt-get update
+            apt-get -y --no-install-recommends --download-only install ca-certificates git git-lfs rsync repo python3 openjdk-17-jdk-headless zip unzip curl jq util-linux
+            total=0
+            for file in /var/cache/apt/archives/*.deb; do
+              size="$(stat -c %s "$file")"
+              total=$((total+size))
+              test "$total" -le 268435456
+              cp "$file" /donor/
+              printf "%s %s %s\n" "$(sha256sum "$file" | cut -d" " -f1)" "$size" "${file##*/}" >> /tmp/manifest.body
+            done
+            printf "andarium-host-v1 %s %s\n" "$base_hash" "$total" > /donor/manifest.txt
+            LC_ALL=C sort /tmp/manifest.body >> /donor/manifest.txt
+            echo "HOST_INPUT_BUNDLE_BYTES=$total"
+            echo "HOST_INPUT_INDEPENDENT_SEAL=$(sha256sum /donor/manifest.txt | cut -d" " -f1)"
+          '
+          sha256sum "$RUNNER_TEMP/host-donor/manifest.txt" | cut -d' ' -f1 > "$RUNNER_TEMP/host-seal"
+      - name: Install actual sealed packages in fresh networkless same-base host
+        run: |
+          set -euo pipefail
+          base=debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+          timeout 180s docker run --rm --network none --platform linux/amd64 -v "$RUNNER_TEMP/host-donor:/donor:ro" -v "$PWD/tools/modal_offline_host.sh:/install.sh:ro" "$base" bash /install.sh /donor "$(cat "$RUNNER_TEMP/host-seal")"
+      - name: Acquire independently pinned existing kernel release and exact original verifiers
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/kernel.tar.gz"
+          curl --fail --location --max-time 90 --max-filesize 134217728 -o "$archive" https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/releases/download/andarium-kernel-abi29-ca1-20261119/andarium-kernel-abi29-ca1-20261119.tar.gz
+          echo "69bd28b45746a09c7b52dfd0fcc9ce728a7b20d3cf9817fe78cbd29afa7cd166  $archive" | sha256sum -c -
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git "$RUNNER_TEMP/Kernarium"
+          git -C "$RUNNER_TEMP/Kernarium" checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+      - name: Actual sealed kernel offline delivery and original dual verification
+        run: |
+          set -euo pipefail
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+          timeout 120s "${offline[@]}" python3 -B tools/modal_offline_kernel.py --archive "$RUNNER_TEMP/kernel.tar.gz" --destination "$RUNNER_TEMP/kernel" --kernarium "$RUNNER_TEMP/Kernarium" --seconds 110
+          test -d "$RUNNER_TEMP/kernel"
