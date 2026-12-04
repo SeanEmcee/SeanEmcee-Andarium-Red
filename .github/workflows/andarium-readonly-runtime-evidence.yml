@@ -2,7 +2,7 @@ name: Andarium Red - authenticate existing read-only runtime
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['.github/workflows/andarium-readonly-runtime-evidence.yml','tools/test_modal_readonly_runtime_evidence.py']
+    paths: ['.github/workflows/andarium-readonly-runtime-evidence.yml','tools/test_modal_readonly_runtime_evidence.py','tools/modal_authenticated_recovery.py']
 permissions:
   contents: read
   actions: read

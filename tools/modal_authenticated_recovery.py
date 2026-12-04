@@ -34,7 +34,13 @@ def github_read(path,cap,deadline):
     # and redirects; do not expose token values or forward them to the guest.
     if not re.fullmatch(r'repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/(?:runs/[1-9][0-9]*(?:/jobs\?filter=all&per_page=100)?|jobs/[1-9][0-9]*/logs)',path):
         raise ValueError('unreviewed GitHub evidence endpoint')
-    p=subprocess.run(['gh','api','--hostname','github.com','--method','GET',path],
+    command=['gh','api','--hostname','github.com','--method','GET']
+    # Actions job logs contain ANSI sequences in unrelated setup lines.
+    # Capture them privately as bytes, never forward them to a terminal.
+    # Keep metadata requests strict and exact raw marker matching unchanged.
+    if re.fullmatch(r'repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/jobs/[1-9][0-9]*/logs',path):
+        command.append('--allow-escape-sequences')
+    p=subprocess.run(command+[path],
                      check=True,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                      timeout=min(30,remaining(deadline)))
     remaining(deadline)
