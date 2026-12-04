@@ -92,5 +92,78 @@ def inspect():
     print('PACK_INTEGRITY_AND_OFFLINE_COMPLETENESS_UNVERIFIED; NO_ALLOCATION_OR_WRITES',flush=True)
 
 
+def inspect_manifest():
+    """Read the exact small retained receipt; never trust it as independent proof."""
+    import modal
+    if importlib.metadata.version('modal') != '1.6.4':
+        raise ValueError('SDK version drift')
+    workspace = modal.Workspace.from_context()
+    workspace.hydrate()
+    if workspace.name != 'seanemcee':
+        raise ValueError('workspace mismatch')
+    vol = modal.Volume.from_name('andarium-red-cache', environment_name='main',
+                                 create_if_missing=False)
+    pins(read_bounded(vol, MANIFEST, CAP))
+    receipt = json.loads(read_bounded(vol, 'andarium-snapshot/snapshot_verified.json', 4096))
+    if receipt.get('image_id') != SNAPSHOT or receipt.get('manifest_projects_verified_before_snapshot') != 1239:
+        raise ValueError('snapshot receipt mismatch')
+    raw = read_bounded(vol, 'android17-source-packs/pack-003.json', 1002)
+    if len(raw) != 1002:
+        raise ValueError('retained manifest size drift')
+    print('PACK003_METADATA_SHA256='+hashlib.sha256(raw).hexdigest(), flush=True)
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate receipt field')
+            result[key] = value
+        return result
+    obj = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(obj, dict):
+        raise ValueError('unexpected receipt root')
+    # Print only schema and recognized integrity, size and project-path fields.
+    # Never emit raw arbitrary receipt text, credentials or endpoints.
+    def walk(value, path=()):
+        if len(path)>8:
+            raise ValueError('receipt nesting exceeds bound')
+        if isinstance(value, dict):
+            for key, item in sorted(value.items()):
+                if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}',key):
+                    print('PACK003_UNRECOGNIZED_FIELD_NAME',flush=True)
+                    continue
+                walk(item,path+(key,))
+        elif isinstance(value, list):
+            for index,item in enumerate(value):
+                walk(item,path+(str(index),))
+        else:
+            key='/'.join(path)
+            label=next((p.lower() for p in reversed(path) if not p.isdecimal()), '')
+            result={'field':key,'type':type(value).__name__}
+            if type(value) is int and 0<=value<=1024**4:
+                result['value']=value
+            elif isinstance(value,str):
+                if ('sha256' in label or 'digest' in label or 'hash' in label) and re.fullmatch(r'(?:sha256:)?[0-9a-f]{64}',value):
+                    result['declared_digest']=value
+                elif ('commit' in label or 'revision' in label or 'tree' in label) and re.fullmatch(r'[0-9a-f]{40}',value):
+                    result['declared_git_identity']=value
+                elif (label in ('path','paths','projects','project','root','roots','files','archive','filename','name','entries','pack','members','directories','includes')
+                    and len(value)<=256 and re.fullmatch(r'[A-Za-z0-9_./+-]+',value)
+                    and not any(p in ('','.','..') for p in value.split('/'))
+                    and (value.startswith(('external/','prebuilts/','frameworks/','packages/','vendor/','device/','hardware/','.repo/','system/','build/','android17-source-packs/','pack-','repo-control'))
+                         or value in ('aosp17','.repo','external','prebuilts','frameworks','packages','vendor','device','hardware','system','build'))):
+                    result['declared_path']=value
+            print('PACK003_RECEIPT_FIELD='+json.dumps(result,sort_keys=True),flush=True)
+    walk(obj)
+    print('PACK003_RECEIPT_READ_COMPLETE; INDEPENDENT_PRODUCER_SEAL_AND_CONTENTS_UNVERIFIED',flush=True)
+    print('NO_ARCHIVE_TRANSFER; NO_ALLOCATION_OR_WRITES',flush=True)
+
+
+
 if __name__ == '__main__':
-    inspect()
+    import sys
+    if sys.argv[1:] == ['--pack-manifest']:
+        inspect_manifest()
+    elif not sys.argv[1:]:
+        inspect()
+    else:
+        raise SystemExit('read-only inventory or --pack-manifest')
