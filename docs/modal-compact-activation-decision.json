@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "reviewed_candidate": "cba27625ba0cfbac041c336ccae53f37fe05486c",
+  "review_run_id": 47435816811,
+  "review_job_id": 145400556185,
+  "production_activation_approved": true,
+  "exclusive_workspace": true,
+  "egress_metric": "modal-workspace-usage-billing-network-egress"
+}
