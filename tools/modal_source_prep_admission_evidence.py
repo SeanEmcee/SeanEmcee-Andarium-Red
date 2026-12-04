@@ -80,6 +80,48 @@ def inspect_only():
         params=inspect.signature(getattr(modal.Sandbox,method)).parameters
         for key in keys:
             print('SDK_'+method.upper()+'_'+key.upper()+'='+str(key in params).upper())
+    # Fresh observations only. No large payload reads, recursive listing,
+    # internal RPC guesses or conversion of discounted dollars into bytes.
+    from datetime import datetime, timezone
+    from modal_existing_input_evidence import read_bounded
+    from modal_next_preparation_admission import verify_prior_attempts
+    from modal_vm_qualification import VOLUME
+    from modal_compact_provider import compute_reserve
+    from modal_prepare_once import check_reservation
+    vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
+    vol.hydrate()
+    verify_prior_attempts(lambda key,cap:read_bounded(vol,key,cap),
+                          lambda vm:modal.Sandbox.from_id(vm).poll())
+    print('BOTH_PRIOR_TERMINATIONS_CURRENTLY_VERIFIED',flush=True)
+    print('COMPACT_COMBINED_RESERVATION_CHECK_START',flush=True)
+    reserve=compute_reserve(w.billing.rates())
+    check_reservation(w,summary.metered_cost,reserve)
+    print('COMPACT_COMBINED_RESERVATION_CHECK_PASS USD='+str(reserve),flush=True)
+    # Volume list reports token-visible resource metadata, not a guarantee
+    # of complete workspace billing/storage quota. Only emit relevant
+    # field names and finite values, never handles, tokens or arbitrary rows.
+    raw=subprocess.check_output(['modal','volume','list','--env','main','--json'],timeout=30)
+    if len(raw)>262144:
+        raise ValueError('volume inventory JSON exceeds bound')
+    rows=json.loads(raw,parse_float=Decimal)
+    if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
+        raise ValueError('unexpected visible volume inventory')
+    row=rows[0]
+    for key,value in sorted(row.items()):
+        if isinstance(key,str) and re.fullmatch(r'[A-Za-z0-9_. /()-]{1,100}',key) and re.search(r'size|bytes|storage|usage',key,re.I):
+            if type(value) in (int,Decimal) and Decimal(value).is_finite():
+                print('VOLUME_NUMERIC_FIELD '+key+'='+str(value),flush=True)
+            elif isinstance(value,str) and re.fullmatch(r'[0-9., ]+(?:B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)',value):
+                print('VOLUME_DISPLAY_FIELD '+key+'='+value,flush=True)
+            else:
+                print('VOLUME_CAPACITY_FIELD_UNQUALIFIED '+key,flush=True)
+    print('VOLUME_INVENTORY_FIELDS='+','.join(sorted(k for k in row if re.fullmatch(r'[A-Za-z0-9_. /()-]{1,100}',k))),flush=True)
+    containers=json.loads(subprocess.check_output(
+        ['modal','container','list','--env','main','--json'],text=True,timeout=30))
+    if containers!=[] or list(modal.Sandbox.list()):
+        raise ValueError('active runtime inventory changed')
+    print('OBSERVATION_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
+    print('ACTIVE_CONTAINERS=0; ACTIVE_SANDBOXES=0',flush=True)
     print('NO_ALLOCATION; EGRESS_BYTE_LIMIT_AND_FULL_PERSISTENCE_REQUIRE_INDEPENDENT_EVIDENCE')
 
 
