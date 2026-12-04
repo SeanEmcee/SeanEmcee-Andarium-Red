@@ -1,0 +1,104 @@
+name: Andarium Red - single bounded direct Modal dependency ingress
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-modal-direct-ingress-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  ingress:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1 && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact source and owner observation window before acquisition
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 69de737df973dd3b89931cce86127dd551855bb2 HEAD -- tools/modal_offline_host.sh tools/modal_offline_kernel.py tools/modal_auxiliary_pack.py tools/modal_offline_repo.py
+          python3 -m py_compile tools/modal_dependency_ingress.py
+          python3 -B - "$PWD/tools" <<'PY'
+          import sys,json
+          from time import monotonic
+          sys.path.insert(0,sys.argv[1])
+          from modal_dependency_ingress import owner_gate
+          from pathlib import Path
+          owner_gate(json.loads(Path('docs/modal-ingress-owner-evidence-20261204.json').read_text()),monotonic()+600)
+          print('FRESH_REVIEWED_DASHBOARD_WINDOW_PASS; NO_PROVIDER_WRITE',flush=True)
+          PY
+      - name: Acquire bounded signed Debian dependencies from exact qualified base
+        run: |
+          set -euo pipefail
+          base=debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+          docker pull --platform linux/amd64 "$base"
+          mkdir -p "$RUNNER_TEMP/donor/host"
+          docker run --rm --platform linux/amd64 -v "$RUNNER_TEMP/donor/host:/donor" "$base" bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            base_hash="$(dpkg-query -W -f='"'"'${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n'"'"' | LC_ALL=C sort | sha256sum | cut -d" " -f1)"
+            source=/etc/apt/sources.list.d/debian.sources
+            grep -Fx "Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg" "$source"
+            sed -i "s/^Components: main$/Components: main contrib/" "$source"
+            apt-get update
+            apt-get -y --no-install-recommends --download-only install ca-certificates git git-lfs rsync repo python3 openjdk-17-jdk-headless zip unzip curl jq util-linux
+            total=0
+            for file in /var/cache/apt/archives/*.deb; do
+              size="$(stat -c %s "$file")"
+              total=$((total+size))
+              test "$total" -le 268435456
+              cp "$file" /donor/
+              printf "%s %s %s\n" "$(sha256sum "$file" | cut -d" " -f1)" "$size" "${file##*/}" >> /tmp/manifest.body
+            done
+            printf "andarium-host-v1 %s %s\n" "$base_hash" "$total" > /donor/manifest.txt
+            LC_ALL=C sort /tmp/manifest.body >> /donor/manifest.txt
+            echo "HOST_INPUT_BUNDLE_BYTES=$total"
+            echo "HOST_INPUT_INDEPENDENT_SEAL=$(sha256sum /donor/manifest.txt | cut -d" " -f1)"
+          '
+          test "$(sha256sum "$RUNNER_TEMP/donor/host/manifest.txt" | cut -d' ' -f1)" = 82c371f7b095b84a7e63deb9a7eb6e660f9d5bee36931ef2c92f8890c6a3046e
+      - name: Preserve original producer and materialize actual upstream auxiliary inputs
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git "$RUNNER_TEMP/Kernarium"
+          git -C "$RUNNER_TEMP/Kernarium" checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+          python3 tools/modal_auxiliary_materialize.py --kernarium "$RUNNER_TEMP/Kernarium" --workspace "$RUNNER_TEMP/auxiliary-mesa" --kind mesa
+          python3 tools/modal_auxiliary_materialize.py --kernarium "$RUNNER_TEMP/Kernarium" --workspace "$RUNNER_TEMP/auxiliary-accessibility" --kind accessibility
+      - name: Seal new actual auxiliary source and independently verify exact staged bytes
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/donor/auxiliary.tar"
+          tar --format=pax --sort=name --pax-option=delete=atime,delete=ctime --xattrs --acls --selinux -cf "$archive" -C "$RUNNER_TEMP" auxiliary-mesa auxiliary-accessibility
+          size="$(stat -c %s "$archive")"
+          seal="$(sha256sum "$archive" | cut -d' ' -f1)"
+          test "$size" -le 1073741824
+          printf '%s\n' "$size" > "$RUNNER_TEMP/aux-size"
+          printf '%s\n' "$seal" > "$RUNNER_TEMP/aux-seal"
+          chmod a-w "$archive"
+          mkdir "$RUNNER_TEMP/aux-verify"
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+          timeout 150s "${offline[@]}" python3 -B tools/modal_auxiliary_pack.py --archive "$archive" --parent "$RUNNER_TEMP/aux-verify" --kernarium "$RUNNER_TEMP/Kernarium" --seal "$seal"
+          echo "ACTUAL_INGRESS_AUXILIARY_BYTES=$size SHA256=$seal"
+      - name: Acquire already qualified exact pinned kernel archive
+        run: |
+          set -euo pipefail
+          curl --fail --location --max-time 90 --max-filesize 134217728 -o "$RUNNER_TEMP/donor/kernel.tar.gz" https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/releases/download/andarium-kernel-abi29-ca1-20261119/andarium-kernel-abi29-ca1-20261119.tar.gz
+          echo "69bd28b45746a09c7b52dfd0fcc9ce728a7b20d3cf9817fe78cbd29afa7cd166  $RUNNER_TEMP/donor/kernel.tar.gz" | sha256sum -c -
+          chmod -R a-w "$RUNNER_TEMP/donor"
+      - run: python -m pip install -q modal==1.6.4
+      - name: Authenticated scope and billing then exact bounded upload and full remote readback
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 610s python3 -B tools/modal_dependency_ingress.py --root "$RUNNER_TEMP/donor" --aux-bytes "$(cat "$RUNNER_TEMP/aux-size")" --aux-seal "$(cat "$RUNNER_TEMP/aux-seal")" --generation 20261204-direct-inputs-once --owner-evidence docs/modal-ingress-owner-evidence-20261204.json --seconds 600

@@ -189,10 +189,21 @@ def deliver(root,generation,aux_bytes,aux_seal,evidence,seconds):
             raise ValueError('metadata readback differs')
     put('attempt.json',io.BytesIO(attempt))
     check_bytes('attempt.json',attempt)
+    # Validate every file before opening the non-overwriting batch.
     for key,(size,seal) in files.items():
         remain()
         file_hash(root/key,size,seal,Guard(max(1,int(remain())),1))
-        put(key,str(root/key))
+    owner_gate(evidence,deadline)
+    billing()
+    # One bounded batch instead of per-package upload transactions. The
+    # attempt record remains exclusive; a partial generation is never used.
+    with vol.batch_upload(force=False) as batch:
+        for key in files:
+            remain()
+            batch.put_file(str(root/key),'/'+prefix+key)
+    remain()
+    for key,(size,seal) in files.items():
+        remain()
         h=hashlib.sha256()
         count=0
         for block in vol.read_file(prefix+key):
