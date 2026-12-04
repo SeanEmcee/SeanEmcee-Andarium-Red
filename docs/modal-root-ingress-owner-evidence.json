@@ -1,0 +1,11 @@
+{
+  "workspace": "seanemcee",
+  "observed_utc": "2026-12-04T04:11:00+00:00",
+  "storage_upper_bytes": 161061273600,
+  "egress_upper_bytes": 1073741824,
+  "storage_allowance_bytes": 1099511627776,
+  "egress_allowance_bytes": 1099511627776,
+  "included_compute_usd": 30,
+  "monthly_limit_usd": 30,
+  "out_of_pocket_limit_usd": 0
+}
