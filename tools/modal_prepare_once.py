@@ -51,10 +51,32 @@ def remaining(end):
     return n
 
 
+def absolute_capacity(evidence,storage_reserve,egress_reserve):
+    """User ceilings are absolute, not merely starting dashboard values.
+
+    Reserve the complete bounded transaction, including failed/orphan
+    publication. Included provider allowances cannot enlarge owner limits.
+    This is admission arithmetic, not a provider-enforced account quota.
+    """
+    blocked=[]
+    for kind,reserve,cap in (('storage',storage_reserve,150*GIB),
+                             ('egress',egress_reserve,GIB)):
+        used=evidence.get(kind+'_upper_bytes')
+        if (type(used) is not int or used<0 or
+            type(reserve) is not int or reserve<=0):
+            raise ValueError('invalid absolute capacity evidence: '+kind)
+        # The owner specified "below", so equality is also rejected.
+        if used+reserve>=cap:
+            blocked.append(kind+' projected='+str(used+reserve)+' ceiling='+str(cap))
+    if blocked:
+        raise ValueError('absolute owner capacity ceiling blocks preparation: '+', '.join(blocked))
+
+
 def admission(evidence,seconds):
     # Existing evidence-expiry contract is retained, including the complete
     # reviewed window. Never fabricate a fresh observation.
     owner_gate(evidence,monotonic()+seconds)
+    absolute_capacity(evidence,STORAGE_RESERVE,EGRESS_CAP)
     if evidence['storage_upper_bytes']+STORAGE_RESERVE>evidence['storage_allowance_bytes']:
         raise ValueError('changed-layer storage reserve unavailable')
     if evidence['egress_upper_bytes']+EGRESS_CAP>evidence['egress_allowance_bytes']:
