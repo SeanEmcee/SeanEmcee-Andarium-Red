@@ -15,7 +15,8 @@ import modal_compact_topology as topology
 import modal_isolated_prepare as iso
 import modal_authenticated_recovery as auth
 from modal_changed_layer import allocate, hash_image, mounted
-from modal_checkpoint_transport import PINS, prefix, encode
+from modal_checkpoint_transport import PINS, prefix
+from modal_dependency_ingress import encode
 
 G=topology.GIB
 M=topology.MIB
@@ -77,7 +78,7 @@ def evidence(ident,seal,count):
         if path==auth.ROOT+'runs/123':return encode(run)
         if path==auth.ROOT+'runs/123/jobs?filter=all&per_page=100':return encode({'total_count':1,'jobs':[job]})
         assert path==auth.ROOT+'jobs/456/logs'
-        return b'2026-12-04T05:00:00Z RECOVERY_RECEIPT_PINS='+encode(pins)+b'\n'
+        return b'2026-12-04T05:00:00Z RECOVERY_RECEIPT_PINS='+encode(pins)
     def receipt(path,cap):
         assert path.startswith('andarium-qualification/'+GEN.removeprefix('layer-')+'/')
         return good[path.rsplit('/',1)[1].removesuffix('.json')]
