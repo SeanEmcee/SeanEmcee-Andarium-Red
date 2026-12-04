@@ -23,10 +23,32 @@ from modal_auxiliary_pack import deliver
 RED='9c8ef6179fc2eac39b206f6afdd2beff350aa999'
 PRODUCER_BLOB='a32e36e1f7cc2a4757c73412c15ea391231c97bc'
 REL='scripts/build_red_android17_proof.sh'
-REPO='83eb32ef8758d5f89bdc7237b7513e40cadd1409'
-REPO_TREE='466b0476f47aa62e4f64e385214cc55e315aa028'
+# Exact retained Repo candidate independently qualified by 47439002945.
+# The old pin remains immutable in the consumed authorization's source.
+REPO='d7c431b9968d928373fe9b463a51d304d3b2c48a'
+REPO_TREE='ef07fad6abcb54fef7e459f24031d8ce7bc64081'
 AOSP=Path('/work/aosp17')
 KERNARIUM='fbe12ee72d195f0241c4fc24090a98b259026604'
+
+def check_repo_control(guard,aosp):
+    """Require the exact independently qualified retained control identity.
+
+    No fallback revision, source replacement or network fetch. Used for the
+    mounted original, disposable producer and independent recovered source.
+    """
+    from modal_offline_repo import verify_manifest_entry, MANIFEST_COMMIT, MANIFEST_TREE
+    control=real_directory(aosp/'.repo')
+    code=real_directory(control/'repo')
+    manifests=real_directory(control/'manifests')
+    check_git_root(guard,code,control,REPO,REPO_TREE)
+    check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
+    verify_manifest_entry(guard,control,manifests)
+    launcher=code/'repo'
+    if launcher.is_symlink() or not launcher.is_file() or launcher.resolve(strict=True)!=launcher:
+        raise ValueError('exact qualified Repo launcher missing')
+    print('QUALIFIED_REPO_CONTROL_IDENTITY_PASS revision='+REPO+' tree='+REPO_TREE,flush=True)
+    return launcher
+
 
 def once(text,anchor):
     if text.count(anchor)!=1:
@@ -151,15 +173,8 @@ def verify_restored_source(red,kernarium,aosp,kernel,proof,seconds,max_lfs_bytes
         any(not Path(p).resolve(strict=True).is_relative_to(kernarium) for p in rows[1:3]) or
         rows[3]!=KERNARIUM or rows[4]!='4bbe785cc473594874a0067b6281aa7c9d81f179'):
         raise ValueError('restored Kernarium base identity differs')
-    control=real_directory(aosp/'.repo')
-    code=real_directory(control/'repo')
-    manifests=real_directory(control/'manifests')
-    check_git_root(guard,code,control,REPO,REPO_TREE)
-    check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
-    verify_manifest_entry(guard,control,manifests)
-    launcher=code/'repo'
-    if launcher.is_symlink() or not launcher.is_file():
-        raise ValueError('actual restored Repo launcher missing')
+    launcher=check_repo_control(guard,aosp)
+    code=launcher.parent
     derivative=derive_restored_verifier(red,guard)
     original=red/REL
     original_hash=hashlib.sha256(original.read_bytes()).hexdigest()
@@ -202,6 +217,7 @@ def prepare_inputs(aosp,kernarium,archive,seal,size,seconds,max_lfs_bytes,payloa
     real_directory(aosp)
     real_directory(kernarium)
     check_git_root(guard,kernarium,kernarium,KERNARIUM)
+    check_repo_control(guard,aosp)
     # New dependencies are installed only into the exclusive disposable tree.
     # Refuse partial or existing auxiliary checkouts; verify existing complete
     # inputs separately, rather than overwrite them or fetch replacements.
@@ -246,9 +262,7 @@ def execute(red,kernarium,aosp,kernel,proof,archive,seal,size,seconds,max_lfs_by
             raise ValueError('existing proof output')
         # Original producer's Repo command is always the actual pinned
         # installed launcher, not a stub or permissive command interceptor.
-        launcher=aosp/'.repo/repo/repo'
-        if launcher.is_symlink() or not launcher.is_file():
-            raise ValueError('missing actual Repo launcher')
+        launcher=check_repo_control(guard,aosp)
         # Original Git identity preflight retained: private temporary Git
         # config supplies the required noninteractive identity, not user state.
         with tempfile.TemporaryDirectory(prefix='.andarium-offline-config-') as tmp:

@@ -1,0 +1,36 @@
+name: Andarium Red - retained Repo production pin integration
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-retained-repo-review.yml','tools/test_modal_compact_retained_repo.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact retained Repo pin in preparation and recovery
+        run: |
+          set -euo pipefail
+          git diff --exit-code 6361bf47e0f2e14303195f67fc162f3a62c90af6 HEAD -- scripts tests integrate_andarium.py docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json tools/modal_compact_provider.py tools/modal_compact_launcher.py tools/modal_compact_conditional_admission.py .github/workflows/andarium-compact-preparation-once.yml
+          export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
+          mkdir -p "$RUNNER_TEMP/control-fixture/.repo"
+          r="$RUNNER_TEMP/control-fixture/.repo/repo"
+          m="$RUNNER_TEMP/control-fixture/.repo/manifests"
+          git init -q "$r"
+          git -C "$r" fetch --no-tags --depth 1 https://github.com/GerritCodeReview/git-repo.git d7c431b9968d928373fe9b463a51d304d3b2c48a
+          git -C "$r" checkout --detach FETCH_HEAD
+          git init -q "$m"
+          git -C "$m" fetch --no-tags --depth 1 https://github.com/LineageOS/android.git b51a0c449a3279ca55fb6d4d91d2143e42e2fff5
+          git -C "$m" checkout --detach FETCH_HEAD
+          printf '<manifest><include name="default.xml" /></manifest>\n' > "$RUNNER_TEMP/control-fixture/.repo/manifest.xml"
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_retained_repo.py "$RUNNER_TEMP/control-fixture"

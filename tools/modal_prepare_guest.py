@@ -12,7 +12,7 @@ from modal_isolated_prepare import prepare_detached, CANDIDATE, ROOT_SEAL
 from modal_clean_host_root import PREFIX as ROOT_PREFIX, verify as verify_root
 from modal_retained_prepare import ROOT as DEPS_PREFIX, inspect_mount
 from modal_offline_repo import Guard, check_git_root, verify_manifest_entry, read_bounded_file
-from modal_offline_producer import REPO, REPO_TREE
+from modal_offline_producer import check_repo_control
 from modal_existing_input_evidence import pins, MANIFEST, CAP
 from modal_restored_base_verify import verify_projects
 
@@ -69,9 +69,7 @@ def preflight_inputs(end,root_input,deps,manifest,verify_views):
     expected=pins(read_bounded_file(manifest,CAP))
     if verify_projects(LOWER,expected,timeout=guard.remaining())!=1239:
         raise ValueError('original lower project identity mismatch')
-    control=LOWER/'.repo'
-    check_git_root(guard,control/'repo',control,REPO,REPO_TREE)
-    verify_manifest_entry(guard,control,control/'manifests')
+    check_repo_control(guard,LOWER)
     print('GUEST_PREFLIGHT_PINNED_PROJECTS_PASS',flush=True)
     # Exact filesystem capacity and mount behavior with the actual lower.
     attach(LOWER,IMAGE,BACKING,CANDIDATE,SIZE,end,fresh=True)
