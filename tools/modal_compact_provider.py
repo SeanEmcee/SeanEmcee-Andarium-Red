@@ -332,6 +332,15 @@ def execute_bound(tx,budget):
                                             tx.source+':tools/'+name],timeout=15)
             if raw!=pinned:
                 raise ValueError('reviewed source changed: '+name)
+        # Original preflight requires the independently pinned snapshot
+        # mounted at BASE; a bound writer identity alone does not mount it.
+        from modal_prepare_guest import BASE
+        remaining(tx.deadline)
+        snapshot=tx.modal.Image.from_id(SNAPSHOT)
+        if snapshot.object_id!=SNAPSHOT:
+            raise ValueError('pinned source snapshot identity differs')
+        sb.mount_image(str(BASE),snapshot)
+        remaining(tx.deadline)
         result=stage_and_execute(sb,files,source=tx.source,plan=tx.plan,
             evidence=tx.evidence,duration=tx.duration,estimate=tx.estimate,
             budget=budget,deadline=tx.deadline)
