@@ -100,19 +100,29 @@ def absent(vol,key):
 
 
 def text_exec(sb,args,end,cap=1024**2):
-    p=sb.exec(*args,timeout=remaining(end))
+    # Merge diagnostics at the process boundary, without interpolating
+    # arguments into shell source. Binary export uses its separate path.
+    p=sb.exec('/bin/sh','-c','exec "$@" 2>&1','andarium-exec',*args,
+              timeout=remaining(end))
     chunks=[]
     n=0
     for part in p.stdout:
+        remaining(end)
         if not isinstance(part,str):
             raise ValueError('unexpected guest receipt type')
         n+=len(part.encode())
         if n>cap:
             raise ValueError('guest receipt exceeds bound')
         chunks.append(part)
-    if p.wait()!=0:
-        raise RuntimeError('guest command failed')
-    return ''.join(chunks)
+    code=p.wait()
+    output=''.join(chunks)
+    if code!=0:
+        # Retain the bounded original output before raising, including
+        # stdout phase markers and the actual guest exception.
+        print('GUEST_COMMAND_EXIT='+str(code),flush=True)
+        print(output,flush=True)
+        raise RuntimeError('guest command failed with exit '+str(code))
+    return output
 
 
 def binary_exec(sb,args,end,size):
@@ -311,6 +321,7 @@ def run(evidence):
             sb.terminate(wait=True)
             if sb.poll() is None:
                 raise RuntimeError('provider termination unverified')
+            print('SINGLE_PREPARATION_VM_TERMINATED_AFTER_FAILURE',flush=True)
 
 
 if __name__=='__main__':

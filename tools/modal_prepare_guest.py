@@ -34,22 +34,27 @@ def preflight(seconds):
     end=monotonic()+seconds
     if os.geteuid()!=0 or os.uname().machine!='x86_64':
         raise ValueError('exclusive x86_64 root VM required')
+    print('GUEST_PREFLIGHT_ROOT_ARCH_PASS',flush=True)
     if not mounted(RETAINED) or not os.statvfs(RETAINED).f_flag & os.ST_RDONLY:
         raise ValueError('original Volume is not read-only')
     if not mounted(BASE):
         raise ValueError('actual pinned source image mount missing')
+    print('GUEST_PREFLIGHT_MOUNT_VISIBILITY_PASS',flush=True)
     for name in ('mount','umount','losetup','mkfs.ext4','e2fsck','unshare','chroot','setpriv','tar','git'):
         if not shutil.which(name):
             raise ValueError('actual outer guest tool absent: '+name)
+    print('GUEST_PREFLIGHT_OUTER_TOOLS_PASS',flush=True)
     for p in (LOWER,BACKING,CANDIDATE,IMAGE.parent):
         p.mkdir(parents=True,exist_ok=False)
     subprocess.run(['mount','--bind',str(BASE),str(LOWER)],check=True,timeout=remaining(end))
     subprocess.run(['mount','-o','remount,bind,ro',str(LOWER)],check=True,timeout=remaining(end))
     if not os.statvfs(LOWER).f_flag & os.ST_RDONLY:
         raise ValueError('original lower is writable')
+    print('GUEST_PREFLIGHT_LOWER_READ_ONLY_PASS',flush=True)
     if inspect_mount(DEPS) is None:
         raise ValueError('retained dependency baseline missing')
     verify_root(ROOT_INPUT,Guard(max(1,int(remaining(end))),1),published_seal=ROOT_SEAL)
+    print('GUEST_PREFLIGHT_INPUT_RECEIPTS_PASS',flush=True)
     # Real lower control identities and project roots, not a synthetic mount.
     guard=Guard(max(1,int(remaining(end))),LFS)
     expected=pins(read_bounded_file(RETAINED/MANIFEST,CAP))
@@ -58,9 +63,11 @@ def preflight(seconds):
     control=LOWER/'.repo'
     check_git_root(guard,control/'repo',control,REPO,REPO_TREE)
     verify_manifest_entry(guard,control,control/'manifests')
+    print('GUEST_PREFLIGHT_PINNED_PROJECTS_PASS',flush=True)
     # Exact filesystem capacity and mount behavior with the actual lower.
     attach(LOWER,IMAGE,BACKING,CANDIDATE,SIZE,end,fresh=True)
     validate_preparation_layer(LOWER,IMAGE,BACKING,CANDIDATE,SIZE,end,LFS,GIT)
+    print('GUEST_PREFLIGHT_LAYER_ATTACH_PASS',flush=True)
     # Fresh mount of the same real layer over the same immutable lower.
     detach(BACKING,CANDIDATE,IMAGE,SIZE,end)
     attach(LOWER,IMAGE,BACKING,CANDIDATE,SIZE,end,fresh=False)

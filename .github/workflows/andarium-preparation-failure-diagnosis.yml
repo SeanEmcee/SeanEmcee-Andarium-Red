@@ -1,0 +1,93 @@
+name: Andarium Red - failed preparation read-only diagnosis
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-preparation-failure-diagnosis.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Reproduce missing guest stderr and verify diagnostic repair using actual local process
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 -m py_compile tools/modal_prepare_once.py tools/modal_prepare_guest.py
+          python3 -B - <<'PY'
+          import contextlib,io,subprocess,sys
+          from time import monotonic
+          sys.path.insert(0,'tools')
+          from modal_prepare_once import text_exec
+          class ActualProcess:
+              def __init__(self,args):
+                  self.p=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                  self.stdout=self.p.stdout
+              def wait(self):
+                  return self.p.wait(timeout=5)
+          class Local:
+              def exec(self,*args,timeout):
+                  return ActualProcess(args)
+          o=io.StringIO()
+          with contextlib.redirect_stdout(o):
+              try:
+                  text_exec(Local(),['/bin/sh','-c','echo PHASE; echo EXACT_GUEST_ERROR >&2; exit 7'],monotonic()+10)
+              except RuntimeError as e:
+                  assert 'exit 7' in str(e)
+              else:
+                  raise AssertionError('nonzero exit accepted')
+          assert 'PHASE' in o.getvalue() and 'EXACT_GUEST_ERROR' in o.getvalue() and 'GUEST_COMMAND_EXIT=7' in o.getvalue()
+          assert text_exec(Local(),['printf','%s','literal $HOME; value'],monotonic()+10)=='literal $HOME; value'
+          print('ACTUAL_SUBPROCESS_STDERR_AND_EXIT_REGRESSION_PASS')
+          PY
+      - run: python -m pip install -q modal==1.6.4
+      - name: Authenticate previous allocation status, spend and available historical logs only
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: |
+          set -euo pipefail
+          timeout 75s python3 -B - <<'PY'
+          import json, subprocess,sys
+          from decimal import Decimal
+          sys.path.insert(0,'tools')
+          import modal
+          from modal_existing_input_evidence import read_bounded
+          from modal_vm_qualification import inspect_provider,VOLUME
+          w=modal.Workspace.from_context(); w.hydrate()
+          if w.name!='seanemcee': raise ValueError('workspace mismatch')
+          inspect_provider(modal)
+          active=json.loads(subprocess.check_output(['modal','container','list','--env','main','--json'],timeout=20,text=True))
+          if active!=[]: raise ValueError('active container; stop')
+          vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
+          receipt=json.loads(read_bounded(vol,'andarium-qualification/20261204-preparation-once/attempt.json',4096))
+          if receipt['source']!='3e5134a380387770a96901096a14424602a385fb': raise ValueError('prior attempt mismatch')
+          print('PRIOR_ATTEMPT_RECEIPT_MATCH; ACTIVE_CONTAINERS=0',flush=True)
+          b=w.billing.summary(cycle='2026-12')
+          print('CURRENT_METERED_USD='+str(b.metered_cost)+' CURRENT_BILLED_USD='+str(b.billed_cost),flush=True)
+          sb=modal.Sandbox.from_id('sb-01M8ZNNGTW1WK8Y5J4RFR9Q2PD')
+          code=sb.poll()
+          if code is None: raise ValueError('prior sandbox still running')
+          print('PRIOR_SANDBOX_TERMINATED_EXIT='+str(code),flush=True)
+          if b.billed_cost!=Decimal(0): raise ValueError('unexpected billed cost')
+          # Historical logs may not include separate exec stderr. Never claim
+          # empty logs are proof of the guest failure cause.
+          p=subprocess.run(['modal','container','logs','sb-01M8ZNNGTW1WK8Y5J4RFR9Q2PD','--tail','100'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=20)
+          if len(p.stdout)>131072: raise ValueError('historical log exceeds bound')
+          print('PRIOR_CONTAINER_LOG_COMMAND_EXIT='+str(p.returncode),flush=True)
+          print(p.stdout.decode('utf-8',errors='replace'),flush=True)
+          print('READ_ONLY_DIAGNOSIS_COMPLETE; NO_NEW_VM_OR_PROVIDER_WRITE',flush=True)
+          PY
