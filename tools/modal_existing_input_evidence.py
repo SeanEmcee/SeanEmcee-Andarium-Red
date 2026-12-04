@@ -96,6 +96,90 @@ def inspect():
     print("FULL_LIVE_SOURCE_PROJECT_RECHECK=UNVERIFIED")
     print("NO_VOLUME_WRITES; NO_NEW_MODAL_ALLOCATION")
 
+# Exact upstream HEAD pointer identities; these four are known inputs, not
+# an exhaustive LFS inventory. No large provider payload is downloaded here.
+WEBVIEW = {
+    'arm': ('472d0ac3cf8e78982807bedd20279a537d6cdf68','0dc261c3f37e9ac16a4f593ef316a097fc59815bb2082a8e38c519647bbcb3cc',98126751),
+    'arm64': ('5de662a4d42b57a2efe4114e499d38fa3ce41f9d','1d2f61832b2596b0046cb82cf3634609ea866098d097a83fac27c35272ac726a',260835655),
+    'x86': ('63a11af88b3c3ef7daa95f5d059740b354df9f2b','57430359ec0ca504f8fcf33b8f5b32cca51085ae2c63e0b50dea3c5ff6d8510e',157109134),
+    'x86_64': ('a71893ba05acc77405e46262d458b47ab2b11e54','a98312a1427ca5c029e30009cc4a002e90affe9370e42b7f93a88ee6425c1278',358908264),
+}
+
+
+def inspect_retained_dependencies():
+    import importlib.metadata
+    import inspect as signatures
+    import modal
+    from modal.exception import NotFoundError
+    if importlib.metadata.version('modal')!='1.6.4':
+        raise ValueError('SDK version drift')
+    workspace=modal.Workspace.from_context()
+    workspace.hydrate()
+    if workspace.name!='seanemcee':
+        raise ValueError('workspace mismatch')
+    vol=modal.Volume.from_name('andarium-red-cache',environment_name='main',create_if_missing=False)
+    expected=pins(read_bounded(vol,MANIFEST,CAP))
+    created=json.loads(read_bounded(vol,'andarium-snapshot/snapshot_created.json',4096))
+    receipt=json.loads(read_bounded(vol,'andarium-snapshot/snapshot_verified.json',4096))
+    if created.get('image_id')!=SNAPSHOT or receipt.get('image_id')!=SNAPSHOT or receipt.get('manifest_projects_verified_before_snapshot')!=1239:
+        raise ValueError('base snapshot receipt mismatch')
+    image=modal.Image.from_id(SNAPSHOT)
+    image.hydrate()
+    if image.object_id!=SNAPSHOT:
+        raise ValueError('base image identity mismatch')
+    print('ORIGINAL_SNAPSHOT_IDENTITY_PRESENT='+SNAPSHOT,flush=True)
+    mount_args=signatures.signature(modal.Volume.with_mount_options).parameters
+    if not {'read_only','sub_path'}.issubset(mount_args):
+        raise ValueError('pinned SDK mount scope unavailable')
+    print('PINNED_SDK_READ_ONLY_SCOPED_MOUNT_SUPPORTED',flush=True)
+    def entry(path):
+        try:
+            count=0
+            found=None
+            for row in vol.iterdir(path,recursive=False):
+                count+=1
+                if count>64:
+                    raise ValueError('exact retained input enumeration exceeded bound')
+                if row.path.lstrip('/')==path:
+                    if found is not None:
+                        raise ValueError('duplicate retained input entry')
+                    if type(row.size) is not int or row.size<0:
+                        raise ValueError('invalid retained input size')
+                    found=(row.type.name,row.size)
+            return found
+        except (NotFoundError,FileNotFoundError):
+            return None
+    total=0
+    candidates=0
+    for arch,(rev,oid,size) in WEBVIEW.items():
+        path='external/chromium-webview/prebuilt/'+arch
+        if expected.get(path)!=rev:
+            raise ValueError('independent WebView manifest revision mismatch')
+        suffix='/lfs/objects/'+oid[:2]+'/'+oid[2:4]+'/'+oid
+        checks={
+            'worktree':'aosp17/'+path+'/webview.apk',
+            'project_lfs':'aosp17/.repo/projects/'+path+'.git'+suffix,
+            'project_object_lfs':'aosp17/.repo/project-objects/LineageOS/android_external_chromium-webview_prebuilt_'+arch+'.git'+suffix,
+        }
+        eligible=False
+        for label,name in checks.items():
+            item=entry(name)
+            state='ABSENT' if item is None else 'PRESENT_WRONG_TYPE_OR_SIZE'
+            if item==('FILE',size):
+                state='EXACT_SIZE_CANDIDATE_CONTENT_NOT_VERIFIED'
+                eligible=True
+            elif label=='worktree' and item is not None and item[0]=='FILE' and 0<item[1]<=1024:
+                raw=read_bounded(vol,name,1024)
+                canonical=('version https://git-lfs.github.com/spec/v1\noid sha256:'+oid+'\nsize '+str(size)+'\n').encode()
+                state='EXACT_UNRESOLVED_POINTER' if raw==canonical else 'SMALL_NONMATCHING_FILE'
+            print('RETAINED_LFS_INPUT='+json.dumps({'arch':arch,'location':label,'state':state,'listed_bytes':item[1] if item else None,'expected_bytes':size},sort_keys=True),flush=True)
+        total+=size
+        candidates+=int(eligible)
+    print('KNOWN_WEBVIEW_INPUT_BYTES='+str(total),flush=True)
+    print('KNOWN_WEBVIEW_EXACT_SIZE_CANDIDATES='+str(candidates),flush=True)
+    print('NO_LARGE_PAYLOAD_READ; NO_CONTENT_ADMISSION; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+
+
 def selftest():
     from types import SimpleNamespace
     from modal.exception import NotFoundError
@@ -127,5 +211,7 @@ if __name__ == "__main__":
         selftest()
     elif sys.argv[1:] == ["--inspect"]:
         inspect()
+    elif sys.argv[1:] == ['--retained-dependencies']:
+        inspect_retained_dependencies()
     else:
         raise SystemExit("read-only metadata inspection only")

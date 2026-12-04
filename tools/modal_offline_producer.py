@@ -61,7 +61,7 @@ def derive(red, helper):
         'python3 -B '+helper_arg+' --prepare-inputs --aosp "$aosp" --kernarium "$kernarium" '
         '--seconds "$ANDARIUM_OFFLINE_INPUT_SECONDS" --max-lfs-bytes "$ANDARIUM_OFFLINE_LFS_BYTES" '
         '--aux-archive "$ANDARIUM_OFFLINE_AUX_ARCHIVE" --aux-seal "$ANDARIUM_OFFLINE_AUX_SEAL" '
-        '--aux-bytes "$ANDARIUM_OFFLINE_AUX_BYTES" --lfs-payloads "$ANDARIUM_OFFLINE_LFS_PAYLOADS"\n\n')
+        '--aux-bytes "$ANDARIUM_OFFLINE_AUX_BYTES" --lfs-payloads "$ANDARIUM_OFFLINE_LFS_PAYLOADS" --lfs-source-layout "$ANDARIUM_OFFLINE_LFS_SOURCE_LAYOUT"\n\n')
     script=script[:at]+gate+script[at:]
     # The transport helper has executed real local synchronization, LFS and
     # original preflight before the overlay. Preserve the post-overlay
@@ -98,7 +98,7 @@ def derive(red, helper):
     return script
 
 
-def prepare_inputs(aosp,kernarium,archive,seal,size,seconds,max_lfs_bytes,payload_root):
+def prepare_inputs(aosp,kernarium,archive,seal,size,seconds,max_lfs_bytes,payload_root,source_layout):
     if aosp!=AOSP:
         raise ValueError('candidate must retain the reviewed absolute source path')
     guard=Guard(seconds,max_lfs_bytes)
@@ -120,10 +120,10 @@ def prepare_inputs(aosp,kernarium,archive,seal,size,seconds,max_lfs_bytes,payloa
         for script in ('verify-mesa-venus-source.py','verify-accessibility-source.py'):
             guard.run(kernarium,sys.executable,'-B',str(kernarium/'android/lineage-24/tools'/script),
                       '--android-root',str(kernarium/'android/lineage-24'),'--aosp-source',str(aosp))
-    offline_sync(aosp,kernarium,REPO,REPO_TREE,max(1,int(guard.remaining())),max_lfs_bytes,payload_root=payload_root)
+    offline_sync(aosp,kernarium,REPO,REPO_TREE,max(1,int(guard.remaining())),max_lfs_bytes,payload_root=payload_root,source_layout=source_layout)
 
 
-def execute(red,kernarium,aosp,kernel,proof,archive,seal,size,seconds,max_lfs_bytes,payload_root,*,derive_only=False):
+def execute(red,kernarium,aosp,kernel,proof,archive,seal,size,seconds,max_lfs_bytes,payload_root,source_layout,*,derive_only=False):
     guard=Guard(seconds,max_lfs_bytes)
     helper=Path(__file__).resolve(strict=True)
     text=derive(red,helper)
@@ -166,6 +166,7 @@ def execute(red,kernarium,aosp,kernel,proof,archive,seal,size,seconds,max_lfs_by
                        ANDARIUM_OFFLINE_INPUT_SECONDS=str(max(1,int(guard.remaining()))),
                        ANDARIUM_OFFLINE_LFS_BYTES=str(max_lfs_bytes),
                        ANDARIUM_OFFLINE_LFS_PAYLOADS=str(payload_root),
+                       ANDARIUM_OFFLINE_LFS_SOURCE_LAYOUT=source_layout,
                        ANDARIUM_OFFLINE_AUX_ARCHIVE=str(archive),ANDARIUM_OFFLINE_AUX_SEAL=seal,
                        ANDARIUM_OFFLINE_AUX_BYTES=str(size))
             env.pop('ANDARIUM_ACCESSIBILITY_CACHE',None)
@@ -196,12 +197,13 @@ if __name__=='__main__':
     p.add_argument('--aux-seal')
     p.add_argument('--aux-bytes',type=int)
     p.add_argument('--lfs-payloads',type=Path)
+    p.add_argument('--lfs-source-layout',choices=('sealed','retained-worktree'),default='sealed')
     p.add_argument('--seconds',type=int,required=True)
     p.add_argument('--max-lfs-bytes',type=int,required=True)
     a=p.parse_args()
     if a.prepare_inputs and not a.derive_only and all(x is not None for x in (a.aosp,a.kernarium,a.aux_archive,a.aux_seal,a.aux_bytes,a.lfs_payloads)) and not any((a.red,a.kernel,a.proof)):
-        prepare_inputs(a.aosp,a.kernarium,a.aux_archive,a.aux_seal,a.aux_bytes,a.seconds,a.max_lfs_bytes,a.lfs_payloads)
+        prepare_inputs(a.aosp,a.kernarium,a.aux_archive,a.aux_seal,a.aux_bytes,a.seconds,a.max_lfs_bytes,a.lfs_payloads,a.lfs_source_layout)
     elif not a.prepare_inputs and a.red is not None:
-        execute(a.red,a.kernarium,a.aosp,a.kernel,a.proof,a.aux_archive,a.aux_seal,a.aux_bytes,a.seconds,a.max_lfs_bytes,a.lfs_payloads,derive_only=a.derive_only)
+        execute(a.red,a.kernarium,a.aosp,a.kernel,a.proof,a.aux_archive,a.aux_seal,a.aux_bytes,a.seconds,a.max_lfs_bytes,a.lfs_payloads,a.lfs_source_layout,derive_only=a.derive_only)
     else:
         p.error('explicit original source checkout or internal input preparation required')
