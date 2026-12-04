@@ -176,6 +176,87 @@ def manifest_map(raw):
     return result
 
 
+def initialize_control(aosp,kernarium,repo_source,manifest_source,repo_revision,repo_tree,seconds):
+    """Run real Repo init using only independently identified local Git inputs.
+
+    Requires an empty disposable workspace; never reinitialize the preserved
+    source snapshot or replace existing .repo state. The executor must block
+    outbound networking and enforce a hard timeout. Git URL rewrites are
+    process-local and restricted to the two reviewed repositories.
+    """
+    guard=Guard(seconds,1)
+    for directory in (aosp,kernarium,repo_source,manifest_source):
+        real_directory(directory)
+    if any(aosp.iterdir()):
+        raise ValueError('offline initialization requires an empty candidate')
+    for source in (kernarium,repo_source,manifest_source):
+        if source.is_relative_to(aosp) or aosp.is_relative_to(source):
+            raise ValueError('overlapping initialization source and candidate')
+    check_git_root(guard,kernarium,kernarium,KERNARIUM)
+    check_git_root(guard,repo_source,repo_source,repo_revision,repo_tree)
+    check_git_root(guard,manifest_source,manifest_source,MANIFEST_COMMIT,MANIFEST_TREE)
+    launcher=repo_source/'repo'
+    if launcher.is_symlink() or not launcher.is_file():
+        raise ValueError('reviewed local Repo launcher absent')
+    base=kernarium/'android/lineage-24/metadata/base-manifest.xml'
+    expected=pins(read_bounded_file(base,CAP))
+    manifest_url='https://github.com/LineageOS/android.git'
+    repo_url='https://gerrit.googlesource.com/git-repo'
+    # Preserve the original public remote strings in .repo configuration.
+    # Only Git accesses the local mirror, and no other network protocol is
+    # admitted during init. No global Git config changes are performed.
+    config=(
+        ('url.'+repo_source.as_uri()+'.insteadOf',repo_url),
+        ('url.'+manifest_source.as_uri()+'.insteadOf',manifest_url),
+        ('user.name','Andarium offline source preparation'),
+        ('user.email','andarium@localhost.invalid'),
+    )
+    guard.env['GIT_ALLOW_PROTOCOL']='file'
+    guard.env['GIT_CONFIG_COUNT']=str(len(config))
+    for index,(key,value) in enumerate(config):
+        guard.env['GIT_CONFIG_KEY_'+str(index)]=key
+        guard.env['GIT_CONFIG_VALUE_'+str(index)]=value
+    guard.run(aosp,sys.executable,'-B',str(launcher),'init',
+              '-u',manifest_url,'-b',MANIFEST_COMMIT,
+              '--manifest-depth=1','--git-lfs','--partial-clone','--clone-filter=blob:none',
+              '--repo-url='+repo_url,'--repo-rev='+repo_revision,
+              '--no-repo-verify','--no-clone-bundle')
+    # Disallow even file transport after initialization; verify actual output
+    # with the same control identity checks as a restored workspace.
+    guard.env['GIT_ALLOW_PROTOCOL']=''
+    for key in tuple(guard.env):
+        if key.startswith('GIT_CONFIG_KEY_') or key.startswith('GIT_CONFIG_VALUE_') or key=='GIT_CONFIG_COUNT':
+            del guard.env[key]
+    control=real_directory(aosp/'.repo')
+    manifests=real_directory(control/'manifests')
+    code=real_directory(control/'repo')
+    check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
+    check_git_root(guard,code,control,repo_revision,repo_tree)
+    manifest_link=control/'manifest.xml'
+    if not manifest_link.is_file() or not manifest_link.resolve(strict=True).is_relative_to(manifests):
+        raise ValueError('initialized manifest link outside pinned checkout')
+    if guard.git(manifests,'config','--get','remote.origin.url').decode().strip()!=manifest_url:
+        raise ValueError('initialized manifest remote changed')
+    if guard.git(code,'config','--get','remote.origin.url').decode().strip()!=repo_url:
+        raise ValueError('initialized Repo remote changed')
+    pin=control/'local_manifests'/'pin.xml'
+    if pin.exists() or pin.is_symlink():
+        raise ValueError('unexpected preexisting pin manifest')
+    guard.run(kernarium,sys.executable,'-B',str(kernarium/'android/lineage-24/tools/render-pin-manifest.py'),
+              '--base-manifest',str(base),'--output',str(pin))
+    read_bounded_file(pin,CAP)
+    installed=code/'repo'
+    if installed.is_symlink() or not installed.is_file():
+        raise ValueError('installed pinned Repo launcher absent')
+    current=manifest_map(guard.run(aosp,sys.executable,'-B',str(installed),'manifest'))
+    if set(current)!=set(expected):
+        raise ValueError('initialized effective project set differs')
+    # Branch-read projects are pinned by the original renderer; tagged
+    # entries may remain tag expressions, so exact HEAD checks belong to sync.
+    print('OFFLINE_REAL_REPO_INIT_CONTROL_PASS repo='+repo_revision+' manifest='+MANIFEST_COMMIT+' projects='+str(len(current)),flush=True)
+    print('NO_PROJECT_SYNC_OR_PREPARED_MARKER',flush=True)
+
+
 def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
     guard=Guard(seconds,max_lfs_bytes)
     real_directory(aosp)
@@ -251,19 +332,24 @@ if __name__=='__main__':
     p.add_argument('--kernarium',type=Path)
     p.add_argument('--repo-revision')
     p.add_argument('--repo-tree')
+    p.add_argument('--initialize-control',action='store_true')
+    p.add_argument('--repo-source',type=Path)
+    p.add_argument('--manifest-source',type=Path)
     p.add_argument('--lfs-project',type=Path)
     p.add_argument('--project-revision')
     p.add_argument('--check-only',action='store_true')
     p.add_argument('--seconds',type=int,required=True)
     p.add_argument('--max-lfs-bytes',type=int,required=True)
     a=p.parse_args()
-    if a.lfs_project is not None and a.project_revision and not any((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)):
+    if a.initialize_control and all((a.aosp,a.kernarium,a.repo_source,a.manifest_source,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only)):
+        initialize_control(a.aosp,a.kernarium,a.repo_source,a.manifest_source,a.repo_revision,a.repo_tree,a.seconds)
+    elif not a.initialize_control and a.lfs_project is not None and a.project_revision and not any((a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.repo_source,a.manifest_source)):
         guard=Guard(a.seconds,a.max_lfs_bytes)
         check_git_root(guard,a.lfs_project,a.lfs_project,a.project_revision)
         if not verify_lfs(guard,a.lfs_project,materialize=not a.check_only):
             raise ValueError('expected actual LFS files absent')
         print('ACTUAL_LFS_PAYLOAD_VERIFIED files='+str(guard.files)+' bytes='+str(guard.bytes),flush=True)
-    elif all((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only)):
+    elif not a.initialize_control and all((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only,a.repo_source,a.manifest_source)):
         offline_sync(a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.seconds,a.max_lfs_bytes)
     else:
-        p.error('choose full initialized candidate offline sync or actual single-project LFS verification')
+        p.error('choose offline control initialization, full initialized candidate sync or single-project LFS verification')

@@ -1,4 +1,4 @@
-name: Andarium Red - actual pinned WebView offline LFS qualification
+name: Andarium Red - actual offline LFS and Repo control qualification
 on:
   push:
     branches: [build/modal-android17-readiness]
@@ -12,7 +12,7 @@ jobs:
   lfs:
     if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,13 +44,39 @@ jobs:
           project="$RUNNER_TEMP/webview-arm64"
           revision=5de662a4d42b57a2efe4114e499d38fa3ce41f9d
           offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
-          timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --seconds 170 --max-lfs-bytes 260835655
-          test "$(stat -c %s "$project/webview.apk")" = 260835655
-          test "$(sha256sum "$project/webview.apk" | cut -d' ' -f1)" = 1d2f61832b2596b0046cb82cf3634609ea866098d097a83fac27c35272ac726a
-          git -C "$project" show HEAD:webview.apk > "$project/webview.apk"
-          if timeout 30s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --check-only --seconds 25 --max-lfs-bytes 260835655; then
+          # Initial real pinned checkout is clean and still contains its genuine
+          # unresolved pointer. Do not manufacture a dirty checkout after checkout.
+          test "$(stat -c %s "$project/webview.apk")" = 134
+          if timeout 30s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --check-only --seconds 25 --max-lfs-bytes 260835655 > "$RUNNER_TEMP/lfs-negative.log" 2>&1; then
             echo "ERROR: unresolved LFS pointer admitted" >&2
             exit 1
           fi
+          cat "$RUNNER_TEMP/lfs-negative.log"
+          grep -F 'unmaterialized or wrong-size LFS payload: webview.apk' "$RUNNER_TEMP/lfs-negative.log"
           timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --seconds 170 --max-lfs-bytes 260835655
+          test "$(stat -c %s "$project/webview.apk")" = 260835655
+          test "$(sha256sum "$project/webview.apk" | cut -d' ' -f1)" = 1d2f61832b2596b0046cb82cf3634609ea866098d097a83fac27c35272ac726a
           echo ACTUAL_PINNED_WEBVIEW_OFFLINE_MATERIALIZATION_AND_POINTER_REJECTION_PASS
+      - name: Acquire actual reviewed Repo code and pinned manifest local Git mirrors
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
+          repo_rev=83eb32ef8758d5f89bdc7237b7513e40cadd1409
+          manifest_rev=b51a0c449a3279ca55fb6d4d91d2143e42e2fff5
+          git clone --no-checkout --branch stable https://github.com/GerritCodeReview/git-repo.git "$RUNNER_TEMP/repo-source"
+          git -C "$RUNNER_TEMP/repo-source" checkout --detach "$repo_rev"
+          test "$(git -C "$RUNNER_TEMP/repo-source" rev-parse HEAD^{tree})" = 466b0476f47aa62e4f64e385214cc55e315aa028
+          git init -q "$RUNNER_TEMP/manifest-source"
+          git -C "$RUNNER_TEMP/manifest-source" fetch --no-tags --depth 1 https://github.com/LineageOS/android.git "$manifest_rev"
+          git -C "$RUNNER_TEMP/manifest-source" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/manifest-source" rev-parse HEAD^{tree})" = c000d649707d0689e3cc05dbdc2c09971409cb86
+          git clone --filter=blob:none --no-checkout https://github.com/imxieyi/Kernarium.git "$RUNNER_TEMP/Kernarium"
+          git -C "$RUNNER_TEMP/Kernarium" checkout --detach fbe12ee72d195f0241c4fc24090a98b259026604
+      - name: Actual fresh local Repo control initialization under network isolation
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/local-control"
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+          timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --initialize-control --aosp "$RUNNER_TEMP/local-control" --kernarium "$RUNNER_TEMP/Kernarium" --repo-source "$RUNNER_TEMP/repo-source" --manifest-source "$RUNNER_TEMP/manifest-source" --repo-revision 83eb32ef8758d5f89bdc7237b7513e40cadd1409 --repo-tree 466b0476f47aa62e4f64e385214cc55e315aa028 --seconds 170 --max-lfs-bytes 1
+          test ! -e "$RUNNER_TEMP/local-control/.andarium-red-source-checkpoint.json"
+          echo ACTUAL_FRESH_OFFLINE_REPO_CONTROL_QUALIFICATION_PASS
