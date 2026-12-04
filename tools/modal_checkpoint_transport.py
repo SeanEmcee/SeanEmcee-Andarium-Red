@@ -35,8 +35,13 @@ def prefix(generation):
 
 def identity(value):
     keys = ('prepared_source_sha256', 'kernel_sha256', 'toolchain_sha256')
-    if not isinstance(value, dict) or set(value) != set(PINS) | set(keys):
+    if not isinstance(value, dict):
         raise ValueError('invalid build identity')
+    expected = set(PINS) | set(keys)
+    if set(value) not in (expected, expected | {'phase'}):
+        raise ValueError('invalid build identity')
+    if 'phase' in value and value['phase'] not in ('source-prepared', 'build-resume'):
+        raise ValueError('invalid checkpoint phase')
     if any(value[k] != v for k, v in PINS.items()) or any(not isinstance(value[k], str) or not SHA.fullmatch(value[k]) for k in keys):
         raise ValueError('build identity mismatch')
 

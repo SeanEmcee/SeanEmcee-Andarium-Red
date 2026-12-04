@@ -121,7 +121,8 @@ class ChunkReader(io.RawIOBase):
 
 
 def verify_layout(root, ident, verify_inputs):
-    check_prepared(root)
+    identity(ident)
+    check_prepared(root, phase=ident.get('phase', 'build-resume'))
     for name in ROOTS:
         path = root / name
         if path.is_symlink() or not path.is_dir():
@@ -279,6 +280,36 @@ def selftest():
                 'kernel_sha256':digest((root/'kernel'/'Image').read_bytes()),
                 'toolchain_sha256':digest((root/'producer'/'toolchain').read_bytes())}
         ident = verifier(workspace)
+        # Source-only producer exits before creating compiler outputs.
+        # Authenticate phase in the sealed manifest; legacy identities
+        # retain the stricter build-resume requirements.
+        from modal_checkpoint_stage import check_prepared
+        prepared = base/'prepared'; prepared.mkdir()
+        for name in ROOTS: (prepared/name).mkdir()
+        source = prepared/'aosp17'; (source/'.repo').mkdir()
+        (source/'.andarium-red-source-checkpoint.json').write_text(json.dumps(EXPECTED_CHECKPOINT))
+        (source/'input').write_text('prepared source')
+        def source_verifier(root):
+            assert (root/'aosp17'/'input').read_text() == 'prepared source'
+            return ident | {'phase':'source-prepared'}
+        phase_ident = source_verifier(prepared)
+        reject(lambda: check_prepared(prepared))
+        reject(lambda: identity(ident | {'phase':'unknown'}))
+        check_prepared(prepared, phase='source-prepared')
+        phase_store = Store()
+        phase_seal = capture(phase_store, 'source-only', phase_ident, prepared, limits,
+            verify_inputs=source_verifier, quiescent=lambda:True)
+        with patch(__name__ + '.available_bytes', return_value=100*GIB):
+            phase_stage = recover(phase_store,'source-only',phase_ident,phase_seal,
+                base,limits,verify_inputs=source_verifier)
+            reject(lambda: recover(phase_store,'source-only',ident,phase_seal,
+                base,limits,verify_inputs=lambda _:ident))
+        assert not (phase_stage/'aosp17'/'out').exists()
+        reject(lambda: check_prepared(phase_stage))
+        reject(lambda: check_prepared(workspace,phase='source-prepared'))
+        (source/'out').symlink_to(workspace/'aosp17'/'out')
+        reject(lambda: check_prepared(prepared,phase='source-prepared'))
+        print('PASS: source-only checkpoint capture and restore, sealed phase separation, legacy build-resume gate')
         s = Store()
         # Source verification must be included in the publication window.
         clock = [0]

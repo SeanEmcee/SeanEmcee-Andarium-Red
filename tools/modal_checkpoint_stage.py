@@ -128,8 +128,10 @@ def stage_archive(archive, parent, *, roots, max_bytes, max_entries, check):
         raise
 
 
-def check_prepared(stage):
-    """Check original producer's exact marker, not full source integrity."""
+def check_prepared(stage, *, phase='build-resume'):
+    """Check exact marker and phase-specific layout, not full source integrity."""
+    if phase not in ('source-prepared','build-resume'):
+        raise ValueError('unknown checkpoint phase')
     source = stage / 'aosp17'
     marker = source / '.andarium-red-source-checkpoint.json'
     if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 4096:
@@ -137,9 +139,17 @@ def check_prepared(stage):
     if json.loads(marker.read_text()) != EXPECTED_CHECKPOINT:
         raise ValueError('prepared source identity mismatch')
     out = source / 'out' / 'andarium-red-userdebug'
-    for path in (source, source / 'out', out, source / '.repo'):
+    for path in (source, source / '.repo'):
         if path.is_symlink() or not path.is_dir():
-            raise ValueError('prepared source/output directory missing')
+            raise ValueError('prepared source directory missing')
+    if phase == 'source-prepared':
+        output = source / 'out'
+        if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
+            raise ValueError('source-only checkpoint contains output')
+    else:
+        for path in (source / 'out', out):
+            if path.is_symlink() or not path.is_dir():
+                raise ValueError('prepared source/output directory missing')
 
 
 def selftest():
