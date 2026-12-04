@@ -33,7 +33,20 @@ done < <(tail -n +2 "$donor/manifest.txt")
 [[ "$(find "$donor" -mindepth 1 -maxdepth 1 -printf '.' | wc -c)" == "$((${#packages[@]}+1))" ]]
 [[ "$(df --output=avail -B1 / | tail -1)" -ge 1073741824 ]]
 export DEBIAN_FRONTEND=noninteractive
-apt-get -y --no-download --no-install-recommends -o Acquire::Retries=0 install "${packages[@]}"
+# APT --no-download skips its local-file acquisition phase as well. Use
+# normal local package acquisition, but with no repository sources, no
+# inherited package indexes or archives, and an externally blocked network.
+# Never change the installed host's repository configuration.
+apt_state="$(mktemp -d)"
+trap 'rm -rf -- "$apt_state"' EXIT
+chmod 0755 "$apt_state"
+mkdir -p "$apt_state/lists/partial" "$apt_state/archives/partial" "$apt_state/sources"
+apt_args=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$apt_state/sources"
+          -o "Dir::State::lists=$apt_state/lists" -o "Dir::Cache::archives=$apt_state/archives"
+          -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=
+          -o Acquire::Retries=0 --no-install-recommends --no-remove)
+apt-get "${apt_args[@]}" -s install "${packages[@]}"
+apt-get "${apt_args[@]}" -y install "${packages[@]}"
 [[ -z "$(dpkg --audit)" ]]
 for package in ca-certificates git git-lfs rsync repo python3 openjdk-17-jdk-headless zip unzip curl jq util-linux; do
     [[ "$(dpkg-query -W -f='${db:Status-Abbrev}' "$package")" == 'ii ' ]]

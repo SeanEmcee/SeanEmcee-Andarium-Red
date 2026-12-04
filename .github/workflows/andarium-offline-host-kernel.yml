@@ -52,11 +52,22 @@ jobs:
             echo "HOST_INPUT_INDEPENDENT_SEAL=$(sha256sum /donor/manifest.txt | cut -d" " -f1)"
           '
           sha256sum "$RUNNER_TEMP/host-donor/manifest.txt" | cut -d' ' -f1 > "$RUNNER_TEMP/host-seal"
-      - name: Install actual sealed packages in fresh networkless same-base host
+      - name: Install sealed packages using isolated local-only APT sources and cache
         run: |
           set -euo pipefail
           base=debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
           timeout 180s docker run --rm --network none --platform linux/amd64 -v "$RUNNER_TEMP/host-donor:/donor:ro" -v "$PWD/tools/modal_offline_host.sh:/install.sh:ro" "$base" bash /install.sh /donor "$(cat "$RUNNER_TEMP/host-seal")"
+  kernel:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected original kernel verifier source
+        run: git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
       - name: Acquire independently pinned existing kernel release and exact original verifiers
         run: |
           set -euo pipefail
