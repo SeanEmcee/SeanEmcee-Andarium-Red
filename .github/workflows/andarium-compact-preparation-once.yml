@@ -1,8 +1,8 @@
-name: Andarium Red - compact preparation once (locked)
+name: Andarium Red - corrected compact preparation once
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['docs/modal-compact-next-authorization.json']
+    paths: ['docs/modal-compact-retry-authorization.json']
 permissions:
   contents: read
   actions: read

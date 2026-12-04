@@ -32,8 +32,37 @@ from modal_isolated_prepare import ROOT_SEAL
 from modal_qualification_admission import ROOT_IMAGE
 import hashlib
 
-APPROVAL='docs/modal-compact-next-authorization.json'
-GEN='layer-compact-dedup-20261204-preparation-once'
+from modal_compact_completion import CONSUMED_GEN, RETRY_GEN
+
+APPROVAL='docs/modal-compact-retry-authorization.json'
+GEN=RETRY_GEN
+FAILED_SOURCE='e94e6fbae1ea523571ede427d2355dd4ab328a44'
+FAILED_VM='sb-01M91JG2G3JEJ19EA63KX1JDVD'
+FAILED_ATTEMPT_SHA='60b3e59528f019269f5b869c2700731ddefcb9b939b2e088374d22ce81b65e33'
+FAILED_RECORDS=('docs/modal-compact-next-authorization.json','docs/modal-compact-activation-decision.json')
+
+def verify_consumed_source(root,source):
+    def git(*args):
+        return subprocess.check_output(['git','-C',str(root),*args],timeout=15)
+    if source==FAILED_SOURCE:
+        raise ValueError('consumed compact preparation cannot be replayed')
+    git('merge-base','--is-ancestor',FAILED_SOURCE,source)
+    if git('diff','--name-only',FAILED_SOURCE,source,'--',*FAILED_RECORDS):
+        raise ValueError('consumed compact authorization or decision changed')
+
+def verify_failed_attempt(modal,volume,read):
+    # Current exact terminal handle and immutable prior receipt are required,
+    # not inferred from an earlier successful idle check or zero billed cost.
+    handle=modal.Sandbox.from_id(FAILED_VM)
+    status=handle.poll()
+    if handle.object_id!=FAILED_VM or type(status) is not int or status!=137:
+        raise ValueError('failed compact writer termination differs')
+    raw=read(control(CONSUMED_GEN)+'attempt.json',4096)
+    if not isinstance(raw,bytes) or not 0<len(raw)<=4096 or hashlib.sha256(raw).hexdigest()!=FAILED_ATTEMPT_SHA:
+        raise ValueError('consumed compact attempt receipt seal differs')
+    absent(volume,control(CONSUMED_GEN)+'result.json')
+    absent(volume,prefix(CONSUMED_GEN)+'manifest.json')
+
 SHA=re.compile(r'[0-9a-f]{40}')
 
 def reviewed_approval(root,env):
@@ -137,13 +166,13 @@ def compute_reserve(rates):
 # USD1 runtime qualifications. The routing-only failure allocated nothing.
 # Keep the entire new USD3 allowance reserved rather than crediting elapsed
 # time or assuming the zero observed deltas are settled invoices.
-PRIOR_COMPACT_EXPOSURE=Decimal('10')
+PRIOR_COMPACT_EXPOSURE=Decimal('13') # includes the entire consumed compact USD3 attempt
 COMPACT_ATTEMPT_CREDIT=Decimal('3')
 
 
 def check_compact_reservation(workspace,initial,reserved):
     current=check_reservation(workspace,initial,reserved)
-    if max(current,Decimal('1.61507752'))+PRIOR_COMPACT_EXPOSURE+COMPACT_ATTEMPT_CREDIT>Decimal('30'):
+    if max(current,Decimal('2.00932453'))+PRIOR_COMPACT_EXPOSURE+COMPACT_ATTEMPT_CREDIT>Decimal('30'):
         raise ValueError('compact monthly exposure including consumed qualifications exceeds cap')
     return current
 
@@ -204,6 +233,7 @@ def verify_runtime_bindings(modal,volume,readonly,writable,read):
     absent(volume,prefix(GEN))
     raw=read(prefix(writable['generation'])+'manifest.json',16384)
     verify_retained_manifest(raw,writable)
+    verify_failed_attempt(modal,volume,read)
 
 
 def require_runtime_qualification(root=None,env=None):
@@ -335,6 +365,7 @@ class CompactTransaction:
                 raise ValueError('retained root receipt differs')
             verify_prior_attempts(self.retained_read,
                 lambda vm:self.modal.Sandbox.from_id(vm).poll())
+            verify_failed_attempt(self.modal,self.volume,self.retained_read)
             absent(self.volume,control(GEN));absent(self.volume,prefix(GEN))
             raw=attempt_receipt(self.source,GEN,8*GIB,self.plan,self.duration,self.estimate)
             self.check_spending()

@@ -21,7 +21,7 @@ from modal_isolated_prepare import KERNEL_SHA
 from modal_checkpoint_transport import identity,SHA
 from decimal import Decimal
 
-GEN='layer-compact-dedup-20261204-preparation-once'
+from modal_compact_completion import RETRY_GEN as GEN
 TOOLS=Path('/andarium-tools')
 ENTRY='modal_compact_entry.py'
 SOURCE_CAP=4*1024**2

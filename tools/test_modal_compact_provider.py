@@ -115,7 +115,7 @@ def adapter():
     tx.modal=sdk
     with ExitStack() as stack:
         for k,v in {'require_runtime_qualification':Mock(),'verify_idle':Mock(),'pins':Mock(),
-            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'absent':Mock(),
+            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_failed_attempt':Mock(),'absent':Mock(),
             'ROOT_SEAL':hashlib.sha256(root).hexdigest()}.items():
             stack.enter_context(patch.object(provider,k,v))
         with patch('modal_compact_launcher.validate_time',return_value=1100):
@@ -141,6 +141,25 @@ def adapter():
         reject(lambda:tx.finish({}))
         assert tx.state=='failed'
         tx.reconcile.assert_called_once()
+    # Exercise exact consumed receipt, VM, absence and USD16 reservation
+    # separately from the synthetic state machine. No real provider.
+    raw=b'failed immutable attempt fixture'
+    terminal=NS(object_id=provider.FAILED_VM,poll=Mock(return_value=137))
+    fake=NS(Sandbox=NS(from_id=Mock(return_value=terminal)))
+    with patch.object(provider,'FAILED_ATTEMPT_SHA',hashlib.sha256(raw).hexdigest()),patch.object(provider,'absent') as missing:
+        provider.verify_failed_attempt(fake,vol,lambda key,cap:raw)
+        assert missing.call_count==2
+        reject(lambda:provider.verify_failed_attempt(fake,vol,lambda key,cap:raw+b'altered'))
+        terminal.poll.return_value=None
+        reject(lambda:provider.verify_failed_attempt(fake,vol,lambda key,cap:raw))
+        terminal.poll.return_value=137
+        missing.side_effect=FileExistsError('unexpected successful result')
+        reject(lambda:provider.verify_failed_attempt(fake,vol,lambda key,cap:raw),FileExistsError)
+    with patch.object(provider,'check_reservation',return_value=Decimal('14')):
+        assert provider.check_compact_reservation(None,None,None)==Decimal('14')
+    with patch.object(provider,'check_reservation',return_value=Decimal('14.00000001')):
+        reject(lambda:provider.check_compact_reservation(None,None,None))
+    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==16
     print('COMPACT_ADAPTER_SCOPE_SHARED_CAP_AND_SINGLE_USE_STATE_PASS; RUNTIME_LOCK_PRESERVED',flush=True)
 
 def mount_setup():

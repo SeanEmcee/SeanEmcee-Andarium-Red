@@ -33,6 +33,22 @@ def evidence(specs,*,bad=None):
         result[ROOT+'runs/'+str(rid)]=json.dumps(run).encode()
         result[ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100']=json.dumps({'total_count':1,'jobs':[job]}).encode()
         result[ROOT+'jobs/'+str(jid)+'/logs']='\n'.join('2026-12-04T21:00:0%d.123Z %s'%(i+1,m) for i,m in enumerate(markers)).encode()
+    for rid,jid,source,wf,name,steps in a.EXTRA:
+        run={'id':rid,'head_sha':source,'head_branch':BRANCH,'event':'push','run_attempt':1,
+             'status':'completed','conclusion':'failure' if bad==rid else 'success','path':wf,
+             'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}
+        rows=[]; logs=[]
+        for index,(step,markers) in enumerate(steps):
+            minute=index+1
+            rows.append({'name':step,'number':index+3,'status':'completed','conclusion':'success',
+                         'started_at':f'2026-12-04T21:{minute:02}:00Z',
+                         'completed_at':f'2026-12-04T21:{minute:02}:15Z'})
+            logs.extend(f'2026-12-04T21:{minute:02}:{n+1:02}.123Z {m}' for n,m in enumerate(markers))
+        job={'id':jid,'run_id':rid,'head_sha':source,'run_attempt':1,'name':name,
+             'status':'completed','conclusion':'success','steps':rows}
+        result[ROOT+'runs/'+str(rid)]=json.dumps(run).encode()
+        result[ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100']=json.dumps({'total_count':1,'jobs':[job]}).encode()
+        result[ROOT+'jobs/'+str(jid)+'/logs']='\n'.join(logs).encode()
     return lambda path,cap,deadline:result[path]
 
 def main():
@@ -113,7 +129,7 @@ def main():
         badtx.state='bound'
         reject(lambda:badtx.finish({}))
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
-        for rid in (*[item[0] for item in a.PRIOR],1111):
+        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in a.EXTRA],1111):
             reject(lambda:check(ev=evidence(specs,bad=rid)))
         reject(lambda:check(env=env|{'GITHUB_ACTOR':'other'}))
         reject(lambda:check(env=env|{'GITHUB_TRIGGERING_ACTOR':'other'}))
@@ -149,6 +165,17 @@ def main():
         assert ambiguous!=json.dumps(doc) and json.loads(ambiguous)==doc
         _,e,f,*_=setup(parent,ambiguous)
         reject_ambiguous(lambda:check(env=e,fetch=f))
+        # Retry rejects the consumed generation, and preserves both original
+        # owner records byte-for-byte even under a new authorization.
+        from modal_compact_completion import CONSUMED_GEN
+        _,e,f,*_=setup(parent,approval(parent)|{'generation':CONSUMED_GEN})
+        reject(lambda:check(env=e,fetch=f))
+        checkout(candidate)
+        old=repo/provider.FAILED_RECORDS[0]
+        old.write_text('{}')
+        l.git(repo,'add','--',provider.FAILED_RECORDS[0])
+        l.git(repo,'commit','--quiet','-m','Local consumed record mutation')
+        reject(lambda:provider.verify_consumed_source(repo,l.git(repo,'rev-parse','HEAD').decode().strip()))
         stale=dash()|{'observed_utc':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()}
         _,e,f,*_=setup(parent,approval(parent,stale))
         reject(lambda:check(env=e,fetch=f))

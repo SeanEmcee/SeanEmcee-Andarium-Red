@@ -10,13 +10,13 @@ from types import SimpleNamespace
 
 from modal_compact_activation_review import authenticate_review, github_read, git
 from modal_compact_completion import EGRESS_METRIC, check_dashboard, make_window, admit
-from modal_compact_provider import APPROVAL, reviewed_approval
+from modal_compact_provider import APPROVAL, reviewed_approval, verify_consumed_source
 from modal_prepare_once import authorized_duration
 from modal_writable_push_route import push_delta
 
 BASE='ee67b5c89048eec2336b6a4be4bc7e68be23999d'
 OWNER='SeanEmcee'
-DECISION='docs/modal-compact-activation-decision.json'
+DECISION='docs/modal-compact-retry-activation-decision.json'
 WORKFLOW='andarium-compact-conditional-admission-review.yml'
 STEP='Test conditional admission and authenticate prior review evidence'
 MARKERS=('COMPACT_CONDITIONAL_ADMISSION_GATES_PASS; NO_PROVIDER_ACCESS',
@@ -41,24 +41,73 @@ PRIOR=(*PRIOR,
 )
 INTEGRATION_BASE='d150ccd715f4fc84ee91cd8b2c56cca00a0d8636'
 PRIOR=(*PRIOR,(47435019949,145397854965,INTEGRATION_BASE,WORKFLOW,STEP,MARKERS))
-DELTA={'M\ttools/modal_compact_conditional_admission.py',
+RETRY_BASE='bbd0baa3dfe7922800d7f5a8c8bf0a6b3f088377'
+PRIOR=(*PRIOR,
+    (47435816811,145400556185,'cba27625ba0cfbac041c336ccae53f37fe05486c',WORKFLOW,STEP,MARKERS),
+    (47439518886,145413250022,RETRY_BASE,'andarium-compact-retained-repo-review.yml',
+     'Verify exact retained Repo pin in preparation and recovery',
+     ('RETAINED_REPO_EXACT_PRODUCTION_PIN_AND_REJECTION_PASS; NO_PROVIDER_ACCESS',)),
+)
+# These two successful jobs use different named steps from the source-review
+# job. Authenticate their exact step receipts with the existing RunEvidence.
+EXTRA=(
+    (47439002945,145411479535,'6361bf47e0f2e14303195f67fc162f3a62c90af6',
+     '.github/workflows/andarium-offline-repo-lfs.yml','control',
+     (('Actual fresh local Repo control initialization under network isolation',
+       ('ACTUAL_REPO_RETAINED_REVISION_AND_TREE_REJECTION_PASS; NO_PRODUCTION_PIN_CHANGE',)),
+      ('Deliver actual missing objects from read-only donor inside network isolation',
+       ('ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS path=external/chromium-webview/patches revision=ef69054c74f7d8306446969136c806738169f1e1',
+        'ACTUAL_READ_ONLY_DONOR_GIT_DELIVERY_AND_OFFLINE_CHECKOUT_PASS',)))),
+    (47438606716,145410142634,'799bf09ba8b31f9dd5c47bb39a51e82f9e73002f',
+     '.github/workflows/andarium-source-prep-admission-evidence.yml','evidence',
+     (('Read authenticated billing breakdown and exact SDK capabilities',
+       ('FAILED_PREPARATION_TERMINATED=sb-01M91JG2G3JEJ19EA63KX1JDVD STATUS=137',
+        'CONSUMED_PREPARATION_ATTEMPT_SHA256=60b3e59528f019269f5b869c2700731ddefcb9b939b2e088374d22ce81b65e33',
+        'FAILED_PREPARATION_RESULT_ABSENT','FAILED_PREPARATION_MANIFEST_ABSENT',
+        'FAILED_COMPACT_READ_ONLY_DIAGNOSIS_COMPLETE; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
+)
+DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/modal_compact_provider.py',
+       'M\ttools/modal_compact_execution.py',
        'M\ttools/modal_compact_launcher.py',
+       'M\ttools/modal_compact_acceptance.py',
+       'M\ttools/modal_authenticated_recovery.py',
        'M\t.github/workflows/andarium-compact-preparation-once.yml',
+       'M\t.github/workflows/andarium-compact-acceptance.yml',
+       'M\ttools/modal_source_prep_admission_evidence.py',
+       'M\ttools/modal_compact_conditional_admission.py',
        'M\ttools/test_modal_compact_conditional_admission.py',
-       'M\ttools/test_modal_compact_launcher.py',
        'M\ttools/test_modal_compact_provider.py',
+       'M\ttools/test_modal_compact_acceptance_adapter.py',
+       'M\t.github/workflows/andarium-compact-conditional-admission-review.yml',
        'M\t.github/workflows/andarium-compact-launcher-review.yml',
        'M\t.github/workflows/andarium-compact-provider.yml',
+       'M\t.github/workflows/andarium-compact-acceptance-review.yml',
        'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
+
+def authenticate_retry_evidence(deadline,fetch):
+    from modal_compact_acceptance import RunEvidence
+    for rid,jid,source,wf,name,steps in EXTRA:
+        run=RunEvidence(rid,source,wf,{name},deadline,fetch)
+        if run.jobs[name]['id']!=jid:
+            raise ValueError('retry prerequisite job identity differs')
+        for step,markers in steps:
+            prefixes=tuple(m.split('=',1)[0] for m in markers)
+            # RunEvidence compares receipt keys before the first "=". The
+            # actual sync receipt includes "=" in its path field.
+            rows,_=run.markers(name,step,prefixes,181)
+            if tuple(rows)!=markers:
+                raise ValueError('retry prerequisite receipt differs')
+        run.meta()
 
 def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
 def candidate(root,source):
     # Production source must be the exact independently reviewed integration.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,INTEGRATION_BASE]:
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,RETRY_BASE]:
         raise ValueError('activation candidate is not the exact reviewed successor')
+    verify_consumed_source(root,source)
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
     if set(changes)!=DELTA or len(changes)!=len(DELTA):
         raise ValueError('activation candidate contains unrelated changes')
@@ -80,7 +129,7 @@ def strict_json(raw):
 def clean(root):
     if git(root,'status','--porcelain','--untracked-files=all'):
         raise ValueError('conditional admission checkout is not clean')
-    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json'):
+    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json'):
         path=root/name
         if path.exists() or path.is_symlink():
             raise ValueError('competing authorization or premature acceptance')
@@ -165,6 +214,7 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     deadline=monotonic()+100
     for spec in PRIOR:
         authenticate_review(spec,deadline,fetch=fetch_evidence)
+    authenticate_retry_evidence(deadline,fetch_evidence)
     spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],WORKFLOW,STEP,MARKERS)
     authenticate_review(spec,deadline,fetch=fetch_evidence)
     if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
@@ -206,6 +256,7 @@ def historical(root):
     deadline=monotonic()+100
     for spec in PRIOR:
         authenticate_review(spec,deadline)
+    authenticate_retry_evidence(deadline,github_read)
     print(MARKERS[1],flush=True)
 
 if __name__=='__main__':

@@ -82,12 +82,14 @@ def main():
             stack.enter_context(patch.object(original,'verify_idle'))
             stack.enter_context(patch.object(provider,'compute_reserve',return_value=rate))
             spending=stack.enter_context(patch.object(provider,'check_compact_reservation'))
+            failed=stack.enter_context(patch.object(provider,'verify_failed_attempt'))
             prep=stack.enter_context(patch.object(a,'preparation',return_value=(evidence,scope,plan,finished)))
             reader=stack.enter_context(patch.object(retained,'read_bounded',side_effect=read))
             emit=stack.enter_context(patch('builtins.print'))
             a.inspect_acceptance(repo,env)
             assert [c.args[1:] for c in reader.call_args_list]==[(resultkey,8192),(manifestkey,65536)]
             spending.assert_called_once_with(workspace,initial,rate)
+            assert failed.call_count==1
             assert prep.call_args.args[:5]==(101,source,ident,seal,8*a.GIB)
             got=json.loads(emit.call_args.args[0].split('=',1)[1])
             assert got['acceptance_source']==sha and got['preparation_pins']==pins

@@ -20,6 +20,8 @@ from modal_isolated_prepare import verify_recovery_receipts, KERNEL_SHA
 from modal_existing_input_evidence import SNAPSHOT
 from modal_qualification_admission import ROOT_IMAGE
 
+CONSUMED_GEN='layer-compact-dedup-20261204-preparation-once'
+RETRY_GEN='layer-compact-dedup-20261204-preparation-retry-once'
 CONTROL_BYTES=4096+8192
 FORMAT='ANDLAYER-C1'
 

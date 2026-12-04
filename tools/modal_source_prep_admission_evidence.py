@@ -184,10 +184,13 @@ def failed_compact_diagnosis():
     import modal
     from modal.exception import NotFoundError
     from modal_existing_input_evidence import read_bounded, SNAPSHOT
-    from modal_compact_provider import GEN, REVIEWED_VOLUME_ID, control
+    from modal_compact_provider import REVIEWED_VOLUME_ID, control
+    from modal_compact_completion import CONSUMED_GEN as GEN
     from modal_compact_completion import attempt_receipt
     from modal_compact_topology import CompactCapacity
-    from modal_offline_producer import REPO, REPO_TREE
+    # Original failed pin remains diagnostic evidence, never the retry pin.
+    REPO='83eb32ef8758d5f89bdc7237b7513e40cadd1409'
+    REPO_TREE='466b0476f47aa62e4f64e385214cc55e315aa028'
     from modal_prepare_once import verify_idle
     from modal_vm_qualification import VOLUME
     from modal_checkpoint_transport import prefix

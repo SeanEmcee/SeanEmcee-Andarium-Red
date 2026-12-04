@@ -13,7 +13,7 @@ jobs:
   review:
     if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,4 +25,6 @@ jobs:
         run: |
           set -euo pipefail
           timeout 60s python3 -B tools/test_modal_compact_conditional_admission.py
+          timeout 45s python3 -B tools/test_modal_compact_acceptance.py
+          timeout 45s env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_execution as t; t.command_protocol()'
           timeout 120s python3 -B tools/modal_compact_conditional_admission.py --historical
