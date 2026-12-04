@@ -2,7 +2,7 @@ name: Andarium Red - compact acceptance source review
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['.github/workflows/andarium-compact-acceptance-review.yml','tools/test_modal_compact_acceptance.py']
+    paths: ['.github/workflows/andarium-compact-acceptance-review.yml','tools/test_modal_compact_acceptance.py','tools/test_modal_compact_acceptance_adapter.py']
 permissions:
   contents: read
 concurrency:
@@ -26,5 +26,6 @@ jobs:
           test ! -e docs/modal-preparation-next-authorization.json
           test ! -e docs/modal-compact-final-dashboard.json
           python3 -m py_compile tools/modal_compact_acceptance.py tools/modal_authenticated_recovery.py tools/modal_compact_launcher.py tools/test_modal_compact_acceptance.py
-          timeout 60s python3 -B tools/test_modal_compact_acceptance.py
-          timeout 60s env PYTHONPATH=tools python3 -B -c "import test_modal_compact_launcher as t; t.fixture('success')"
+          git diff --exit-code da8f4091f3ed2038374ab447a757cb7f9aeabe31 HEAD -- tools/modal_compact_acceptance.py tools/modal_authenticated_recovery.py tools/modal_compact_launcher.py tools/test_modal_compact_acceptance.py
+          python3 -m py_compile tools/test_modal_compact_acceptance_adapter.py
+          timeout 60s python3 -B tools/test_modal_compact_acceptance_adapter.py
