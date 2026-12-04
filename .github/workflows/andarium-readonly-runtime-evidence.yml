@@ -24,7 +24,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git diff --exit-code 5e2a7854f4ab0ea9221ced060c6e6532dcbecdd8 HEAD -- scripts tests integrate_andarium.py tools/modal_prepare_once.py tools/modal_readonly_runtime_qualification.py tools/modal_readonly_runtime_probe.py tools/modal_compact_layer.py tools/modal_compact_guest.py tools/modal_compact_topology.py tools/modal_compact_runtime.py tools/modal_compact_completion.py tools/modal_compact_execution.py .github/workflows/andarium-modal-preparation-once.yml .github/workflows/andarium-readonly-runtime-qualification.yml docs/modal-preparation-owner-evidence.json
+          git diff --exit-code 5e2a7854f4ab0ea9221ced060c6e6532dcbecdd8 HEAD -- scripts tests integrate_andarium.py tools/modal_prepare_once.py tools/modal_readonly_runtime_qualification.py tools/modal_readonly_runtime_probe.py tools/modal_compact_runtime.py tools/modal_compact_completion.py tools/modal_compact_execution.py .github/workflows/andarium-modal-preparation-once.yml .github/workflows/andarium-readonly-runtime-qualification.yml docs/modal-preparation-owner-evidence.json
+          git diff --exit-code 3bb3d2d404b70cd97d7faed2b54d428ba22b1b87 HEAD -- tools/modal_compact_layer.py tools/modal_compact_guest.py tools/modal_compact_topology.py
+          git diff --exit-code 97408b572b179e6be3efaa1b28ee823674b46746 HEAD -- docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json
           test ! -e docs/modal-preparation-next-authorization.json
           test ! -e docs/modal-compact-next-authorization.json
           python3 -m py_compile tools/modal_authenticated_recovery.py tools/modal_compact_provider.py tools/test_modal_readonly_runtime_evidence.py
