@@ -16,7 +16,7 @@ from modal_writable_push_route import push_delta
 
 BASE='ee67b5c89048eec2336b6a4be4bc7e68be23999d'
 OWNER='SeanEmcee'
-DECISION='docs/modal-compact-third-activation-decision.json'
+DECISION='docs/modal-compact-fourth-activation-decision.json'
 WORKFLOW='andarium-compact-conditional-admission-review.yml'
 STEP='Test conditional admission and authenticate prior review evidence'
 MARKERS=('COMPACT_CONDITIONAL_ADMISSION_GATES_PASS; NO_PROVIDER_ACCESS',
@@ -87,18 +87,44 @@ EXTRA=(*EXTRA,
         'THIRD_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=21.05932453 COMPUTE_RESERVE_USD=1.33603200',
         'BOTH_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
 )
+FOURTH_BASE='f060032f1b24297da0046ae1011e08316ff60294'
+PRIOR=(*PRIOR,(47446338424,145436641464,'bc70170054b83ffcb434c4c14ad1fba98adb9f7a',WORKFLOW,STEP,MARKERS))
+EXTRA=(*EXTRA,
+    (47448446553,145443799070,'1124e8c370f5e0c3ddce2baf427b152f3ea3b061',
+     '.github/workflows/andarium-offline-host-kernel.yml','kernel',
+     (('Actual sealed kernel offline delivery and original dual verification',
+       ('ACTUAL_OFFLINE_PINNED_KERNEL_DELIVERY_PASS files=7 bytes=32445860',
+        'ACTUAL_ORIGINAL_KERNEL_HANDOFF_PASS mode=prepare',
+        'ACTUAL_ORIGINAL_KERNEL_HANDOFF_PASS mode=recovery',
+        'ACTUAL_LEGACY_RENAMED_KERNEL_REPRODUCED_AND_REJECTED; NO_PROVIDER_ACCESS')),)),
+    (47448446553,145443799455,'1124e8c370f5e0c3ddce2baf427b152f3ea3b061',
+     '.github/workflows/andarium-offline-host-kernel.yml','inputs',
+     (('Install sealed packages using isolated local-only APT sources and cache',
+       ('ACTUAL_OFFLINE_SEALED_HOST_INSTALL_PASS bytes=167168688',)),)),
+    (47448940072,145445459424,FOURTH_BASE,
+     '.github/workflows/andarium-source-prep-admission-evidence.yml','evidence',
+     (('Read authenticated billing breakdown and exact SDK capabilities',
+       ('FIRST_TWO_FAILED_COMPACT_RECEIPTS_AND_TERMINATIONS_REVERIFIED',
+        'FAILED_THIRD_RESULT_ABSENT','FAILED_THIRD_MANIFEST_ABSENT',
+        'FAILED_THIRD_TERMINATED=sb-01M91PBZMH9WXFVP8XZ2VY89HW STATUS=137',
+        'CONSUMED_THIRD_ATTEMPT_SHA256=15eebe61d9f7cb8bb0543e3d028730ec071691641c7c0ce31b8bcea149c12293',
+        'FOURTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=24.16932453 COMPUTE_RESERVE_USD=1.33603200',
+        'ALL_THREE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
+)
 DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/modal_compact_provider.py',
        'M\ttools/modal_compact_execution.py',
        'M\ttools/modal_compact_launcher.py',
        'M\ttools/modal_compact_acceptance.py',
        'M\ttools/modal_authenticated_recovery.py',
+       'M\ttools/modal_isolated_prepare.py',
        'M\t.github/workflows/andarium-compact-preparation-once.yml',
        'M\t.github/workflows/andarium-compact-acceptance.yml',
        'M\ttools/modal_compact_conditional_admission.py',
-       'M\ttools/test_modal_compact_provider.py',
        'M\ttools/test_modal_compact_conditional_admission.py',
+       'M\ttools/test_modal_compact_provider.py',
        'M\ttools/test_modal_compact_acceptance_adapter.py',
+       'M\ttools/test_modal_compact_acceptance.py',
        'M\t.github/workflows/andarium-compact-launcher-review.yml',
        'M\t.github/workflows/andarium-compact-provider.yml',
        'M\t.github/workflows/andarium-compact-acceptance-review.yml',
@@ -107,17 +133,25 @@ DELTA={'M\ttools/modal_compact_completion.py',
 
 def authenticate_retry_evidence(deadline,fetch):
     from modal_compact_acceptance import RunEvidence
-    for rid,jid,source,wf,name,steps in EXTRA:
-        run=RunEvidence(rid,source,wf,{name},deadline,fetch)
-        if run.jobs[name]['id']!=jid:
-            raise ValueError('retry prerequisite job identity differs')
-        for step,markers in steps:
-            prefixes=tuple(m.split('=',1)[0] for m in markers)
-            # RunEvidence compares receipt keys before the first "=". The
-            # actual sync receipt includes "=" in its path field.
-            rows,_=run.markers(name,step,prefixes,181)
-            if tuple(rows)!=markers:
-                raise ValueError('retry prerequisite receipt differs')
+    # Authenticate every job in a multi-job run as one exact inventory.
+    # A successful kernel job cannot substitute for the sealed host job.
+    groups={}
+    for spec in EXTRA:
+        groups.setdefault(spec[0],[]).append(spec)
+    for rid,specs in groups.items():
+        _,_,source,wf,_,_=specs[0]
+        names={spec[4] for spec in specs}
+        if len(names)!=len(specs) or any(spec[2:4]!=(source,wf) for spec in specs):
+            raise ValueError('ambiguous retry prerequisite contract')
+        run=RunEvidence(rid,source,wf,names,deadline,fetch)
+        for _,jid,_,_,name,steps in specs:
+            if run.jobs[name]['id']!=jid:
+                raise ValueError('retry prerequisite job identity differs')
+            for step,markers in steps:
+                prefixes=tuple(m.split('=',1)[0] for m in markers)
+                rows,_=run.markers(name,step,prefixes,181)
+                if tuple(rows)!=markers:
+                    raise ValueError('retry prerequisite receipt differs')
         run.meta()
 
 def sha(value):
@@ -125,7 +159,7 @@ def sha(value):
 
 def candidate(root,source):
     # Production source must be the exact independently reviewed integration.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,THIRD_BASE]:
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,FOURTH_BASE]:
         raise ValueError('activation candidate is not the exact reviewed successor')
     verify_consumed_source(root,source)
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
@@ -149,7 +183,7 @@ def strict_json(raw):
 def clean(root):
     if git(root,'status','--porcelain','--untracked-files=all'):
         raise ValueError('conditional admission checkout is not clean')
-    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json'):
+    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json','docs/modal-compact-fourth-final-dashboard.json'):
         path=root/name
         if path.exists() or path.is_symlink():
             raise ValueError('competing authorization or premature acceptance')

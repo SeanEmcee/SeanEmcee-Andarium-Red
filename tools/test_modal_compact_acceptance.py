@@ -98,6 +98,29 @@ def main():
         opts={'acceptance_run':102,'acceptance_source':ACCEPT,'compact_cap':CAP}|kwargs
         return auth.authenticate(101,SOURCE,a.GEN,IDENT,SEAL,SIZE,read,monotonic()+30,fetch=fetch,**opts)
     assert invoke()==ev
+    # Even correctly sealed fixture bytes for a consumed generation cannot
+    # pass the lower-level recovery boundary. Preserve successful fourth
+    # generation above and assert exact rejection before a read or mount.
+    from modal_compact_completion import FAILED_COMPACT_GENERATIONS
+    from modal_isolated_prepare import verify_recovery_receipts
+    for generation in FAILED_COMPACT_GENERATIONS:
+        old_attempt=attempt_receipt(SOURCE,generation,SIZE,PLAN,1500,RATE)
+        old_result=encode(json.loads(result)|{'generation':generation})
+        old_ev={'source':SOURCE,'attempt_sha256':hashlib.sha256(old_attempt).hexdigest(),
+                'result_sha256':hashlib.sha256(old_result).hexdigest(),
+                'attempt':old_attempt,'result':old_result}
+        try:
+            verify_recovery_receipts(generation,IDENT,SEAL,SIZE,old_ev,compact_cap=CAP)
+        except ValueError as exc:
+            assert str(exc)=='consumed failed compact preparation is ineligible for recovery',str(exc)
+        else:raise AssertionError('consumed generation passed recovery receipt gate')
+        reject(lambda:auth.authenticate(101,SOURCE,generation,IDENT,SEAL,SIZE,None,monotonic()+30,fetch=None,acceptance_run=102,acceptance_source=ACCEPT,compact_cap=CAP))
+    try:
+        auth.authenticate(101,SOURCE,'layer-compact-unreviewed',IDENT,SEAL,SIZE,None,monotonic()+30,fetch=None,compact_cap=CAP)
+    except ValueError as exc:
+        assert str(exc)=='unreviewed compact recovery generation',str(exc)
+    else:raise AssertionError('unknown compact generation fell through to legacy recovery')
+    print('ALL_THREE_CONSUMED_COMPACT_GENERATIONS_REJECTED_AT_RECOVERY_BOUNDARY',flush=True)
     for change in ({'run_attempt':2},{'conclusion':'failure'},{'path':auth.WORKFLOW}):
         reject(lambda change=change:invoke({'runs/101':encode(meta|change)}))
         reject(lambda change=change:invoke({'runs/102':encode(accmeta|change)}))

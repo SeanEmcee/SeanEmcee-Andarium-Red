@@ -29,11 +29,12 @@ jobs:
           git diff --exit-code 97408b572b179e6be3efaa1b28ee823674b46746 HEAD -- docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json
           test ! -e docs/modal-preparation-next-authorization.json
           git diff --exit-code 9387c72cfbd5e78488e5f84ac5ded6d23334c99b HEAD -- tools/test_modal_readonly_runtime_evidence.py
-          git diff --exit-code 9387c72cfbd5e78488e5f84ac5ded6d23334c99b HEAD -- tools/modal_offline_host.sh tools/modal_isolated_prepare.py tools/modal_prepare_guest.py tools/modal_offline_producer.py
+          git diff --exit-code f060032f1b24297da0046ae1011e08316ff60294 HEAD -- tools/modal_offline_host.sh tools/modal_offline_kernel.py tools/modal_prepare_guest.py tools/modal_offline_producer.py
           git diff --exit-code 9387c72cfbd5e78488e5f84ac5ded6d23334c99b HEAD -- tools/modal_compact_entry.py tools/modal_compact_guest.py tools/modal_compact_runtime.py tools/modal_compact_topology.py tools/modal_compact_layer.py
           git diff --exit-code e94e6fbae1ea523571ede427d2355dd4ab328a44 HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json
           git diff --exit-code c2db9b895742f740f0a4b8e6e550a5e4f269b5d5 HEAD -- docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json
-          test ! -e docs/modal-compact-third-authorization.json
-          test ! -e docs/modal-compact-third-activation-decision.json
+          git diff --exit-code c1664a16376a14c59c067bc361ba7a4f66ae0f99 HEAD -- docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json
+          test ! -e docs/modal-compact-fourth-authorization.json
+          test ! -e docs/modal-compact-fourth-activation-decision.json
           python3 -m py_compile tools/modal_authenticated_recovery.py tools/modal_compact_provider.py tools/test_modal_readonly_runtime_evidence.py
           timeout 100s python3 -B tools/test_modal_readonly_runtime_evidence.py

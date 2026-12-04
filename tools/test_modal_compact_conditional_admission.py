@@ -47,7 +47,10 @@ def evidence(specs,*,bad=None):
         job={'id':jid,'run_id':rid,'head_sha':source,'run_attempt':1,'name':name,
              'status':'completed','conclusion':'success','steps':rows}
         result[ROOT+'runs/'+str(rid)]=json.dumps(run).encode()
-        result[ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100']=json.dumps({'total_count':1,'jobs':[job]}).encode()
+        key=ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100'
+        jobs=json.loads(result[key])['jobs'] if key in result else []
+        jobs.append(job)
+        result[key]=json.dumps({'total_count':len(jobs),'jobs':jobs}).encode()
         result[ROOT+'jobs/'+str(jid)+'/logs']='\n'.join(logs).encode()
     return lambda path,cap,deadline:result[path]
 
@@ -55,6 +58,15 @@ def main():
     root=Path(__file__).resolve().parent.parent
     candidate=l.git(root,'rev-parse','HEAD').decode().strip()
     a.candidate(root,candidate)
+    # Replace the obsolete historical isolated-controller comparison only
+    # with the exact, reviewed recovery guard insertion. Preserve the
+    # previously qualified kernel path, mounts, preparation and restore.
+    path='tools/modal_isolated_prepare.py'
+    original=l.git(root,'show',a.FOURTH_BASE+':'+path).decode()
+    anchor="    identity(ident)\n    prefix(generation)\n    if (not generation.startswith('layer-')"
+    assert original.count(anchor)==1
+    gate="    identity(ident)\n    prefix(generation)\n    if generation.startswith('layer-compact-'):\n        from modal_compact_completion import FAILED_COMPACT_GENERATIONS\n        if generation in FAILED_COMPACT_GENERATIONS:\n            raise ValueError('consumed failed compact preparation is ineligible for recovery')\n    if (not generation.startswith('layer-')"
+    assert (root/path).read_text()==original.replace(anchor,gate)
     reject(lambda:l.main(['--once']))
     reject(lambda:l.main(['--admission-check']))
     class NoProvider:
@@ -131,6 +143,16 @@ def main():
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
         for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in a.EXTRA],1111):
             reject(lambda:check(ev=evidence(specs,bad=rid)))
+        # A successful two-job workflow must include both exact jobs, with
+        # distinct job IDs and both original executable receipts.
+        actual=evidence(specs)
+        key=ROOT+'runs/47448446553/jobs?filter=all&per_page=100'
+        good=json.loads(actual(key,1048576,0))
+        assert good['total_count']==2
+        for badjobs in ({'total_count':1,'jobs':good['jobs'][:1]},
+                        {'total_count':2,'jobs':[good['jobs'][0]]*2}):
+            reject(lambda badjobs=badjobs:check(ev=lambda path,cap,end:
+                json.dumps(badjobs).encode() if path==key else actual(path,cap,end)))
         reject(lambda:check(env=env|{'GITHUB_ACTOR':'other'}))
         reject(lambda:check(env=env|{'GITHUB_TRIGGERING_ACTOR':'other'}))
         reject(lambda:check(fetch=lambda path:{'total_count':1,'workflow_runs':[row|{'actor':{'login':'other'}}]} if '/actions/' in path else ref))
@@ -167,11 +189,11 @@ def main():
         reject_ambiguous(lambda:check(env=e,fetch=f))
         # Retry rejects the consumed generation, and preserves both original
         # owner records byte-for-byte even under a new authorization.
-        from modal_compact_completion import CONSUMED_GEN, RETRY_GEN
-        for generation in (CONSUMED_GEN,RETRY_GEN):
+        from modal_compact_completion import FAILED_COMPACT_GENERATIONS
+        for generation in FAILED_COMPACT_GENERATIONS:
             _,e,f,*_=setup(parent,approval(parent)|{'generation':generation})
             reject(lambda:check(env=e,fetch=f))
-        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS):
+        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS,*provider.THIRD_FAILED_RECORDS):
             checkout(candidate)
             (repo/record).write_text('{}')
             l.git(repo,'add','--',record)

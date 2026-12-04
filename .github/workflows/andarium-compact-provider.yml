@@ -22,11 +22,13 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
-          git diff --exit-code d150ccd715f4fc84ee91cd8b2c56cca00a0d8636 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_compact_runtime.py tools/modal_compact_topology.py tools/modal_compact_layer.py tools/modal_companion_sources.py tools/modal_isolated_prepare.py tools/modal_next_preparation_admission.py
+          git diff --exit-code d150ccd715f4fc84ee91cd8b2c56cca00a0d8636 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_compact_runtime.py tools/modal_compact_topology.py tools/modal_compact_layer.py tools/modal_companion_sources.py tools/modal_next_preparation_admission.py
+          git diff --exit-code f060032f1b24297da0046ae1011e08316ff60294 HEAD -- tools/modal_offline_host.sh tools/modal_offline_kernel.py tools/modal_prepare_guest.py tools/modal_offline_producer.py
           test ! -e docs/modal-preparation-next-authorization.json
           git diff --exit-code c2db9b895742f740f0a4b8e6e550a5e4f269b5d5 HEAD -- docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json
-          test ! -e docs/modal-compact-third-authorization.json
-          test ! -e docs/modal-compact-third-activation-decision.json
+          git diff --exit-code c1664a16376a14c59c067bc361ba7a4f66ae0f99 HEAD -- docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json
+          test ! -e docs/modal-compact-fourth-authorization.json
+          test ! -e docs/modal-compact-fourth-activation-decision.json
           git diff --exit-code e94e6fbae1ea523571ede427d2355dd4ab328a44 HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json
           python3 -m py_compile tools/modal_compact_provider.py tools/modal_compact_guest.py tools/modal_prepare_guest.py tools/test_modal_compact_provider.py
           timeout 100s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/test_modal_compact_provider.py"

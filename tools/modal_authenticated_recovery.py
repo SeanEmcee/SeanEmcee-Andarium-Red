@@ -56,12 +56,15 @@ def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,
     and a bounded reader of the exact retained candidate receipts. This is
     not full payload readback or a substitute for fresh restore authorization.
     """
-    if generation in ('layer-compact-dedup-20261204-preparation-once','layer-compact-dedup-20261204-preparation-retry-once'):
+    from modal_compact_completion import FAILED_COMPACT_GENERATIONS, FOURTH_GEN
+    if generation in FAILED_COMPACT_GENERATIONS:
         raise ValueError('consumed failed compact preparation is ineligible for recovery')
-    if generation=='layer-compact-dedup-20261204-preparation-third-once':
+    if generation==FOURTH_GEN:
         from modal_compact_acceptance import authenticate_compact
         return authenticate_compact(run_id,source,generation,ident,seal,size,read_receipt,deadline,
             acceptance_run=acceptance_run,acceptance_source=acceptance_source,compact_cap=compact_cap,fetch=fetch)
+    if isinstance(generation,str) and generation.startswith('layer-compact-'):
+        raise ValueError('unreviewed compact recovery generation')
     if acceptance_run is not None or acceptance_source is not None:
         raise ValueError('compact acceptance is not legacy recovery authority')
     if type(run_id) is not int or run_id<=0 or not isinstance(source,str) or not re.fullmatch(r'[0-9a-f]{40}',source):

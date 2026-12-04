@@ -115,7 +115,7 @@ def adapter():
     tx.modal=sdk
     with ExitStack() as stack:
         for k,v in {'require_runtime_qualification':Mock(),'verify_idle':Mock(),'pins':Mock(),
-            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_failed_attempts':Mock(),'absent':Mock(),
+            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_all_failed_attempts':Mock(),'absent':Mock(),
             'ROOT_SEAL':hashlib.sha256(root).hexdigest()}.items():
             stack.enter_context(patch.object(provider,k,v))
         with patch('modal_compact_launcher.validate_time',return_value=1100):
@@ -172,11 +172,30 @@ def adapter():
         other.object_id=provider.SECOND_FAILED_VM
         missing.side_effect=[None,None,FileExistsError('unexpected second result')]
         reject(lambda:provider.verify_failed_attempts(fake,vol,read),FileExistsError)
-    with patch.object(provider,'check_reservation',return_value=Decimal('11')):
-        assert provider.check_compact_reservation(None,None,None)==Decimal('11')
-    with patch.object(provider,'check_reservation',return_value=Decimal('11.00000001')):
+    third=b'third immutable failed attempt fixture'
+    last=NS(object_id=provider.THIRD_FAILED_VM,poll=Mock(return_value=137))
+    fake.Sandbox.from_id.side_effect=lambda value:{
+        provider.FAILED_VM:terminal,provider.SECOND_FAILED_VM:other,provider.THIRD_FAILED_VM:last}[value]
+    def read_all(key,cap):
+        if key==provider.control(provider.THIRD_GEN)+'attempt.json':return third
+        return read(key,cap)
+    with patch.object(provider,'FAILED_ATTEMPT_SHA',hashlib.sha256(raw).hexdigest()),patch.object(provider,'SECOND_FAILED_ATTEMPT_SHA',hashlib.sha256(second).hexdigest()),patch.object(provider,'THIRD_FAILED_ATTEMPT_SHA',hashlib.sha256(third).hexdigest()),patch.object(provider,'absent') as missing:
+        provider.verify_all_failed_attempts(fake,vol,read_all)
+        assert missing.call_count==6
+        reject(lambda:provider.verify_all_failed_attempts(fake,vol,read))
+        last.poll.return_value=None
+        reject(lambda:provider.verify_all_failed_attempts(fake,vol,read_all))
+        last.poll.return_value=137
+        last.object_id='wrong'
+        reject(lambda:provider.verify_all_failed_attempts(fake,vol,read_all))
+        last.object_id=provider.THIRD_FAILED_VM
+        missing.side_effect=[None,None,None,None,FileExistsError('unexpected third result')]
+        reject(lambda:provider.verify_all_failed_attempts(fake,vol,read_all),FileExistsError)
+    with patch.object(provider,'check_reservation',return_value=Decimal('8')):
+        assert provider.check_compact_reservation(None,None,None)==Decimal('8')
+    with patch.object(provider,'check_reservation',return_value=Decimal('8.00000001')):
         reject(lambda:provider.check_compact_reservation(None,None,None))
-    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==19
+    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==22
     print('COMPACT_ADAPTER_SCOPE_SHARED_CAP_AND_SINGLE_USE_STATE_PASS; RUNTIME_LOCK_PRESERVED',flush=True)
 
 def mount_setup():

@@ -289,6 +289,10 @@ def verify_recovery_receipts(generation,ident,seal,size,evidence,*,compact_cap=N
     """
     identity(ident)
     prefix(generation)
+    if generation.startswith('layer-compact-'):
+        from modal_compact_completion import FAILED_COMPACT_GENERATIONS
+        if generation in FAILED_COMPACT_GENERATIONS:
+            raise ValueError('consumed failed compact preparation is ineligible for recovery')
     if (not generation.startswith('layer-') or generation in
         ('layer-20261204-preparation-once','layer-20261204-preparation-corrected-once')
         or ident.get('phase')!='source-prepared' or ident['kernel_sha256']!=KERNEL_SHA):

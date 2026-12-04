@@ -34,7 +34,7 @@ CONSUMED='97408b572b179e6be3efaa1b28ee823674b46746'
 HISTORICAL=('docs/modal-writable-retry-authorization.json',
             'docs/modal-writable-corrected-authorization.json',
             'docs/modal-preparation-owner-evidence.json')
-NAME='andarium-compact-preparation-20261204-third-once'
+NAME='andarium-compact-preparation-20261204-fourth-once'
 PHASES=PhaseBudget(publish_seconds=180,commit_seconds=60,independent_seconds=180)
 PRECHECK_SECONDS=240
 MIN_PRODUCER_SECONDS=600
@@ -165,7 +165,7 @@ def reconcile(tx):
         if compute_reserve(tx.workspace.billing.rates())!=tx.estimate:
             raise ValueError('authenticated rates changed')
     finally:
-        # Existing reconciliation checks zero billed, gross delta, full USD19
+        # Existing reconciliation checks zero billed, gross delta, full USD22
         # reserve and idle containers/Sandboxes even if scope check failed.
         tx.reconcile()
 
