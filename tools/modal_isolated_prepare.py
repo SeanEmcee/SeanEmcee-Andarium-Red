@@ -132,8 +132,8 @@ def inside(seconds,lfs,git):
 
 
 def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,mount,
-               generation,limits,commit_seconds,seconds,lfs,git):
-    """Requires pre-staged exact companions within attached exclusive layer."""
+               generation,limits,commit_seconds,seconds,lfs,git,*,companion_donor=None):
+    """Stage exact local companions or verify already staged immutable pins."""
     if not 0<seconds<=1800:
         raise ValueError('invalid total provider phase deadline')
     deadline=monotonic()+seconds
@@ -151,6 +151,12 @@ def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,moun
         raise ValueError('host input baseline drift')
     validate_preparation_layer(lower,image,backing,candidate,limits.payload,prep_end,lfs,git)
     companions=real_directory(backing/'companions')
+    if companion_donor is not None:
+        nonoverlap(companion_donor,root_input,hostroot,lower,image,backing,candidate,deps,donor,mount)
+        from modal_companion_sources import stage_retained
+        stage_retained(companion_donor,companions,prep_end)
+        # Staging consumes capacity: recheck before actual producer admission.
+        validate_preparation_layer(lower,image,backing,candidate,limits.payload,prep_end,lfs,git)
     guard=Guard(max(1,int(remaining(prep_end))),lfs)
     for name,pin in (('producer',PINS['red']),('Kernarium',PINS['kernarium'])):
         check_git_root(guard,companions/name,companions/name,pin)
