@@ -134,8 +134,10 @@ def verify(store,generation,ident,seal,size,cap,deadline,*,sink=None):
         return decode_image(reader,size,ident['prepared_source_sha256'],cap,deadline,sink)
 
 
-def recover(store,generation,ident,seal,image,size,cap,deadline):
+def recover(store,generation,ident,seal,image,size,cap,deadline,*,expected_count=None):
     validate(generation,ident,size,cap)
+    if expected_count is not None and (type(expected_count) is not int or not 0<expected_count<=cap):
+        raise ValueError('invalid pinned compact count')
     real_directory(image.parent)
     fd=os.open(image,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
@@ -143,6 +145,8 @@ def recover(store,generation,ident,seal,image,size,cap,deadline):
             os.posix_fallocate(output.fileno(),0,size)
             remaining(deadline)
             count=verify(store,generation,ident,seal,size,cap,deadline,sink=output)
+            if expected_count is not None and count!=expected_count:
+                raise ValueError('authenticated compact count differs')
             output.flush()
             os.fsync(output.fileno())
         allocated_image(image,size)
@@ -156,15 +160,22 @@ def recover(store,generation,ident,seal,image,size,cap,deadline):
         raise
 
 
-def publish_scoped(mount,generation,ident,image,size,cap,reserved,deadline,commit_seconds,*,scratch):
+def publish_scoped(mount,generation,ident,image,size,cap,reserved,deadline,commit_seconds,*,scratch,capacity,volume,inputs,producer_roots):
     """Internal mount candidate; no provider allocation or remote SDK export.
 
     Exclusive scoped mount must be proven inaccessible to the producer.
     The caller must establish actual provider quota and transfer semantics.
     The returned seal is NOT independent remote verification.
     """
+    from modal_compact_topology import CompactCapacity, qualify_views
+    if type(capacity) is not CompactCapacity or capacity.encoded_cap!=cap:
+        raise ValueError('explicit compact aggregate reservation required')
+    capacity.validate()
+    if type(reserved) is not int or reserved!=capacity.remote_bytes:
+        raise ValueError('compact reserved bytes differ from admitted plan')
+    view=qualify_views(volume,mount,generation,inputs,producer_roots)
     real_directory(mount)
-    nonoverlap(mount,image,scratch)
+    nonoverlap(volume,mount,image,scratch)
     if not mounted(mount) or os.statvfs(mount).f_flag & os.ST_RDONLY:
         raise ValueError('exclusive writable scoped mount required')
     if type(commit_seconds) is not int or not 0<commit_seconds<remaining(deadline):
@@ -175,6 +186,13 @@ def publish_scoped(mount,generation,ident,image,size,cap,reserved,deadline,commi
     with ScopedMountStore(mount,generation,reserved) as writer:
         seal,count=capture(writer,generation,ident,image,size,cap,reserved,
                            deadline-commit_seconds,scratch=scratch)
+    # The writer is now populated, so check the original kernel mount ID
+    # instead of repeating the empty-generation admission.
+    from modal_compact_topology import mount_identity
+    if mount_identity(mount,readonly=False)!=view[1]:
+        raise ValueError('compact writer mount changed before commit')
     run(deadline,'sync',str(mount))
+    if mount_identity(mount,readonly=False)!=view[1]:
+        raise ValueError('compact writer mount changed during commit')
     remaining(deadline)
     return seal,count

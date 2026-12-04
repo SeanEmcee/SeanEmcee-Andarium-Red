@@ -1,0 +1,28 @@
+name: Andarium Red - compact recovery and confined mount integration
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-integration.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected inputs and qualify local mount topology and compact recovery gate
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 5a282ce738d4d32888b1b4269baba5fdf9160725 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_prepare_guest.py tools/modal_changed_layer.py tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py tools/modal_next_preparation_admission.py tools/test_modal_compact_layer.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_compact_topology.py tools/modal_compact_layer.py tools/modal_isolated_prepare.py tools/modal_authenticated_recovery.py tools/test_modal_compact_integration.py
+          timeout 120s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/test_modal_compact_integration.py"

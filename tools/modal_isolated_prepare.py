@@ -255,7 +255,7 @@ def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,moun
     return ident,seal
 
 
-def verify_recovery_receipts(generation,ident,seal,size,evidence):
+def verify_recovery_receipts(generation,ident,seal,size,evidence,*,compact_cap=None):
     """Verify raw receipts against independently trusted successful-run pins.
 
     Caller must authenticate the successful workflow and obtain its trusted
@@ -289,8 +289,23 @@ def verify_recovery_receipts(generation,ident,seal,size,evidence):
         return obj
     attempt=checked('attempt',4096)
     result=checked('result',8192)
+    extra={}
+    result_extra={}
+    if generation.startswith('layer-compact-'):
+        from modal_compact_layer import validate
+        validate(generation,ident,size,compact_cap)
+        extra={'format':'ANDLAYER-C1','encoded_cap':compact_cap}
+        count=result.get('encoded_bytes')
+        if (type(count) is not int or not 0<count<=compact_cap or
+            type(attempt.get('encoded_cap')) is not int or
+            type(result.get('encoded_cap')) is not int):
+            raise ValueError('invalid authenticated compact byte bounds')
+        result_extra=extra|{'encoded_bytes':count}
+    elif compact_cap is not None:
+        raise ValueError('compact bound on legacy generation')
     if (set(attempt)!={'source','snapshot','root','timeout','max_credit_usd',
-                      'layer_bytes','generation','compute_ceiling_usd'} or
+                      'layer_bytes','generation','compute_ceiling_usd'}|set(extra) or
+        any(attempt.get(k)!=v for k,v in extra.items()) or
         attempt['source']!=source or attempt['snapshot']!=PINS['snapshot'] or
         attempt['root']!=ROOT_IMAGE or attempt['generation']!=generation or
         type(attempt['layer_bytes']) is not int or attempt['layer_bytes']!=size or
@@ -305,14 +320,14 @@ def verify_recovery_receipts(generation,ident,seal,size,evidence):
     if not isinstance(attempt['compute_ceiling_usd'],str) or not ceiling.is_finite() or not 0<ceiling<=Decimal('1.5'):
         raise ValueError('invalid compute ceiling')
     if (result!={'generation':generation,'identity':ident,'manifest_sha256':seal,
-                 'verified_bytes':size,'source_restore_verified':False} or
+                 'verified_bytes':size,'source_restore_verified':False}|result_extra or
         type(result.get('verified_bytes')) is not int or result.get('source_restore_verified') is not False):
         raise ValueError('completed preparation receipt differs')
     return True
 
 
 def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,image,
-                       backing,candidate,deps,donor,limits,seconds,lfs,git,*,receipt_evidence=None):
+                       backing,candidate,deps,donor,limits,seconds,lfs,git,*,receipt_evidence=None,compact_capacity=None):
     """Fresh disposable restore from independently read persistent chunks.
 
     The store must be an independent provider reader, not the local publish
@@ -322,25 +337,46 @@ def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,ima
     from modal_changed_layer import recover
     identity(ident)
     limits.validate()
+    compact=generation.startswith('layer-compact-')
+    logical=limits.expanded
     if (ident.get('phase')!='source-prepared' or
-        ident['kernel_sha256']!=KERNEL_SHA or limits.payload!=limits.expanded or
+        ident['kernel_sha256']!=KERNEL_SHA or
+        (not compact and limits.payload!=logical) or
+        (compact and not 0<limits.payload<logical) or
         type(seconds) is not int or not 0<seconds<=limits.restore_seconds or seconds>1800 or
         candidate!=CANDIDATE or os.geteuid()!=0):
         raise ValueError('invalid restored preparation admission')
     deadline=monotonic()+seconds
     nonoverlap(root_input,hostroot,lower,image,backing,candidate,deps,donor)
     verify_immutable_inputs(root_input,lower,deps,donor)
-    verify_recovery_receipts(generation,ident,seal,limits.payload,receipt_evidence)
+    verify_recovery_receipts(generation,ident,seal,logical,receipt_evidence,
+                             compact_cap=limits.payload if compact else None)
+    if compact:
+        from modal_compact_topology import CompactCapacity, ScopedReadStore
+        if (type(compact_capacity) is not CompactCapacity or
+            compact_capacity.encoded_cap!=limits.payload or
+            not isinstance(store,ScopedReadStore) or store.root!=prefix(generation)):
+            raise ValueError('compact recovery requires scoped reader and aggregate reservation')
+        compact_capacity.validate()
+        nonoverlap(store.mount,root_input,hostroot,lower,image,backing,candidate,deps,donor)
+    elif compact_capacity is not None:
+        raise ValueError('compact capacity on legacy recovery')
     if inspect_mount(deps)!=BASELINE:
         raise ValueError('restored dependency baseline mismatch')
     if not mounted(lower) or not os.statvfs(lower).f_flag & os.ST_RDONLY:
         raise ValueError('restored original lower not read-only')
     fs=os.statvfs(image.parent)
-    if fs.f_bavail*fs.f_frsize<limits.payload+84*GIB:
+    if fs.f_bavail*fs.f_frsize<logical+84*GIB:
         raise ValueError('restore layer plus existing guest reserve unavailable')
     # Verify every chunk and whole image digest BEFORE exposing it as a mount.
-    recover(store,generation,ident,seal,image,limits.payload,deadline)
-    attach(lower,image,backing,candidate,limits.payload,deadline,fresh=False)
+    if compact:
+        from modal_compact_layer import recover as recover_compact
+        expected_count=json.loads(receipt_evidence['result'])['encoded_bytes']
+        recover_compact(store,generation,ident,seal,image,logical,limits.payload,deadline,
+                        expected_count=expected_count)
+    else:
+        recover(store,generation,ident,seal,image,logical,deadline)
+    attach(lower,image,backing,candidate,logical,deadline,fresh=False)
     companions=real_directory(backing/'companions')
     try:
         check_prepared(candidate.parent,phase='source-prepared')
@@ -353,7 +389,7 @@ def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,ima
         verify_immutable_inputs(root_input,lower,deps,donor)
         run_isolated(hostroot,candidate,companions,deps,donor,deadline,lfs,git,verify=True)
     finally:
-        detach(backing,candidate,image,limits.payload,deadline)
+        detach(backing,candidate,image,logical,deadline)
     remaining(deadline)
     print('ACTUAL_PERSISTENT_CHANGED_LAYER_ORIGINAL_RESTORE_VERIFIED; NO_COMPILE_ADMISSION',flush=True)
 

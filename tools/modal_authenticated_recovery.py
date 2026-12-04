@@ -43,7 +43,7 @@ def github_read(path,cap,deadline):
     return p.stdout
 
 
-def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,*,fetch=github_read):
+def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,*,fetch=github_read,compact_cap=None):
     """Authenticate successful exact run/job and return existing restore gate input.
 
     The caller supplies the independently reviewed source SHA and run ID,
@@ -102,7 +102,7 @@ def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,
         remaining(deadline)
         evidence[key]=read_receipt(control+key+'.json',cap)
         remaining(deadline)
-    verify_recovery_receipts(generation,ident,seal,size,evidence)
+    verify_recovery_receipts(generation,ident,seal,size,evidence,compact_cap=compact_cap)
     # A rerun or changed conclusion during retrieval is not an eligible receipt.
     run_meta()
     remaining(deadline)
