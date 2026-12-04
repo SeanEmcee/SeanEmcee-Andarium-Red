@@ -429,6 +429,82 @@ def required_blobs(guard,aosp,path,revision):
     return found,missing
 
 
+def deliver_missing_blobs(guard,aosp,donor,path,revision,remaining_bytes):
+    """Import only missing pinned blobs from an existing read-only source.
+
+    The expected set comes from the candidate's independently pinned commit,
+    not the donor. Refuse arbitrary worktree files or network fetches.
+    The candidate is exclusive/disposable; no writes to the donor.
+    """
+    if type(remaining_bytes) is not int or not 0<=remaining_bytes<=1024**3:
+        raise ValueError('invalid missing Git blob budget')
+    found,missing=required_blobs(guard,aosp,path,revision)
+    if not missing:
+        return 0
+    if not remaining_bytes:
+        raise ValueError('missing pinned Git blobs without reserved bytes: '+path)
+    real_directory(donor)
+    real_directory(aosp)
+    if not os.statvfs(donor).f_flag & os.ST_RDONLY:
+        raise ValueError('Git donor must be a read-only filesystem')
+    if donor.is_relative_to(aosp) or aosp.is_relative_to(donor):
+        raise ValueError('Git donor overlaps candidate')
+    worktree=real_directory(donor/path)
+    identity=guard.git(worktree,'rev-parse','--path-format=absolute','--show-toplevel',
+                       '--absolute-git-dir','--git-common-dir','HEAD').decode().splitlines()
+    if (len(identity)!=4 or Path(identity[0]).resolve(strict=True)!=worktree or
+        any(not Path(v).resolve(strict=True).is_relative_to(donor) for v in identity[1:3]) or
+        identity[3]!=revision):
+        raise ValueError('retained Git donor identity mismatch: '+path)
+    # Resolve the candidate object store independently of the worktree,
+    # including Repo's ordinary project-object symlink. Reject escapes.
+    control=real_directory(aosp/'.repo')
+    gitdir=control/'projects'/(path+'.git')
+    args=('git','--git-dir='+str(gitdir))
+    objects=Path(guard.run(aosp,*args,'rev-parse','--path-format=absolute','--git-path','objects').decode().strip()).resolve(strict=True)
+    if not objects.is_dir() or not objects.is_relative_to(control):
+        raise ValueError('candidate object directory escapes Repo control')
+    # Verify all missing object sizes before writing any of this project.
+    report=guard.git(worktree,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
+                     input_bytes=('\n'.join(missing)+'\n').encode())
+    rows=report.decode('ascii').splitlines()
+    if len(rows)!=len(missing):
+        raise ValueError('incomplete retained Git object report')
+    sizes={}
+    for oid,row in zip(missing,rows):
+        fields=row.split()
+        if len(fields)!=3 or fields[:2]!=[oid,'blob'] or not fields[2].isdigit():
+            raise ValueError('missing or invalid retained blob: '+oid)
+        size=int(fields[2])
+        if size>64*1024**2:
+            raise ValueError('individual retained blob exceeds 64MiB import bound')
+        sizes[oid]=size
+    total=sum(sizes.values())
+    if total>remaining_bytes:
+        raise ValueError('missing pinned Git blob aggregate reservation exceeded')
+    import shutil
+    if shutil.disk_usage(objects).free<total+4096*len(sizes)+1024**2:
+        raise ValueError('insufficient candidate Git object space')
+    for oid,size in sizes.items():
+        # Size bound before read; Git SHA-1 includes the blob type and length.
+        data=guard.git(worktree,'cat-file','blob',oid,cap=size)
+        if len(data)!=size or hashlib.sha1(b'blob '+str(size).encode()+b'\0'+data).hexdigest()!=oid:
+            raise ValueError('retained blob content identity mismatch')
+        # Git's content-addressed write does not replace a different object.
+        written=guard.run(aosp,*args,'hash-object','-t','blob','-w','--stdin',
+                          cap=128,input_bytes=data).decode().strip()
+        if written!=oid:
+            raise ValueError('candidate blob publication identity mismatch')
+        copied=guard.run(aosp,*args,'cat-file','blob',oid,cap=size)
+        if copied!=data:
+            raise ValueError('candidate blob readback differs')
+    after,absent=required_blobs(guard,aosp,path,revision)
+    if absent or set(after)!=set(found)|set(sizes) or any(after[k]!=v for k,v in (found|sizes).items()):
+        raise ValueError('candidate pinned blob set differs after delivery')
+    print('RETAINED_GIT_BLOB_DELIVERY_PASS path='+path+' objects='+str(len(sizes))+' bytes='+str(total),flush=True)
+    return total
+
+
 def sync_local(guard,aosp,launcher,paths=()):
     """Use the same actual local-only transport for full and scoped runs."""
     real_directory(aosp)
@@ -473,7 +549,7 @@ def qualify_scoped_sync(aosp,kernarium,repo_revision,repo_tree,path,seconds):
     print('ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS path='+path+' revision='+expected[path],flush=True)
 
 
-def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,payload_root=None,source_layout='sealed'):
+def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,payload_root=None,source_layout='sealed',max_git_bytes=0):
     guard=Guard(seconds,max_lfs_bytes)
     real_directory(aosp)
     real_directory(kernarium)
@@ -519,15 +595,24 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,
     # Pre-sync check ensures no absent or redirected checkout, including
     # exact pinned commit objects. The initial snapshot is never mutated.
     verify_projects(aosp,expected,timeout=min(1800,guard.remaining()))
+    if type(max_git_bytes) is not int or not 0<=max_git_bytes<=1024**3:
+        raise ValueError('invalid aggregate Git object reservation')
+    imported=0
+    # Object availability precedes worktree status, which itself can need
+    # missing blobs. No checkout or source modification before cleanliness.
+    for path,revision in expected.items():
+        if source_layout=='retained-worktree' and payload_root is not None:
+            imported+=deliver_missing_blobs(guard,aosp,payload_root,path,revision,max_git_bytes-imported)
+        else:
+            _,missing=required_blobs(guard,aosp,path,revision)
+            if missing:
+                raise ValueError('pinned checkout objects absent: '+path)
+    print('OFFLINE_RETAINED_GIT_BYTES_DELIVERED='+str(imported),flush=True)
     # Check original cleanliness before local sync. No forced checkout.
     for path in expected:
         if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):
             raise ValueError('dirty source project: '+path)
     print('OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',flush=True)
-    for path,revision in expected.items():
-        _,missing=required_blobs(guard,aosp,path,revision)
-        if missing:
-            raise ValueError('pinned checkout objects absent: '+path)
     sync_local(guard,aosp,launcher)
     if manifest_map(repo('manifest','-r'))!=expected:
         raise ValueError('post-sync pinned manifest differs')
@@ -560,6 +645,7 @@ if __name__=='__main__':
     p.add_argument('--lfs-source-layout',choices=('sealed','retained-worktree'),default='sealed')
     p.add_argument('--seconds',type=int,required=True)
     p.add_argument('--max-lfs-bytes',type=int,required=True)
+    p.add_argument('--max-git-bytes',type=int,default=0)
     a=p.parse_args()
     if a.initialize_control and all((a.aosp,a.kernarium,a.repo_source,a.manifest_source,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only)):
         initialize_control(a.aosp,a.kernarium,a.repo_source,a.manifest_source,a.repo_revision,a.repo_tree,a.seconds)
@@ -570,6 +656,6 @@ if __name__=='__main__':
             raise ValueError('expected actual LFS files absent')
         print('ACTUAL_LFS_PAYLOAD_VERIFIED files='+str(guard.files)+' bytes='+str(guard.bytes),flush=True)
     elif not a.initialize_control and all((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only,a.repo_source,a.manifest_source)):
-        offline_sync(a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.seconds,a.max_lfs_bytes,payload_root=a.lfs_payloads,source_layout=a.lfs_source_layout)
+        offline_sync(a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.seconds,a.max_lfs_bytes,payload_root=a.lfs_payloads,source_layout=a.lfs_source_layout,max_git_bytes=a.max_git_bytes)
     else:
         p.error('choose offline control initialization, full initialized candidate sync or single-project LFS verification')
