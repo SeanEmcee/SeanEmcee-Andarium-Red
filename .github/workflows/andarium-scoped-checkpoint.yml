@@ -2,7 +2,7 @@ name: Andarium Red - bounded scoped checkpoint transport
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['.github/workflows/andarium-scoped-checkpoint.yml']
+    paths: ['.github/workflows/andarium-scoped-checkpoint.yml', 'tools/modal_checkpoint_transaction.py', 'tools/modal_checkpoint_transport.py', 'tools/modal_checkpoint_stage.py']
 permissions:
   contents: read
 concurrency:

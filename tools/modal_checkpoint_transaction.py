@@ -134,14 +134,20 @@ def verify_layout(root, ident, verify_inputs):
         raise ValueError('prepared source/kernel/toolchain verification mismatch')
 
 
-def capture(store, generation, ident, root, limits, *, verify_inputs, quiescent):
+def capture(store, generation, ident, root, limits, *, verify_inputs, quiescent, deadline=None):
+    started = monotonic()
     limits.validate()
     identity(ident)
     root = Path(root)
+    end = started + limits.publish_seconds
+    if deadline is not None:
+        end = min(end, deadline)
+    guard = DeadlineStore(store, end)
+    guard.check()
     if not quiescent():
         raise ValueError('writers not quiescent')
     verify_layout(root, ident, verify_inputs)
-    guard = DeadlineStore(store, monotonic() + limits.publish_seconds)
+    guard.check()
     proc = subprocess.Popen(['tar', '--format=pax', '--sort=name',
                              '--pax-option=delete=atime,delete=ctime',
                              '--xattrs', '--acls', '--selinux', '-cf', '-', '-C',
@@ -177,7 +183,9 @@ def capture_scoped_mount(mount, generation, ident, root, limits, *,
     covering capture and commit. This function does not mount or allocate.
     Returned seal is eligible for independent remote verification only.
     """
+    started = monotonic()
     limits.validate()
+    end = started + limits.publish_seconds
     if type(commit_seconds) is not int or not 0 < commit_seconds < limits.publish_seconds:
         raise ValueError('missing bounded persistent commit window')
     from dataclasses import replace
@@ -186,12 +194,18 @@ def capture_scoped_mount(mount, generation, ident, root, limits, *,
     capture_limits.validate()
     with ScopedMountStore(mount,generation,limits.remote_bytes) as store:
         seal = capture(store,generation,ident,root,capture_limits,
-                       verify_inputs=verify_inputs,quiescent=quiescent)
+                       verify_inputs=verify_inputs,quiescent=quiescent,
+                       deadline=end-commit_seconds)
     # Modal documents sync of a Volume v2 mountpoint as a persistent commit.
     # No receipt is returned on timeout/error. Local sync is NOT independent
     # remote readback; the orchestrator must retrieve and authenticate the
     # entire generation after the commit before it becomes resumable.
-    subprocess.run(['sync',os.fspath(mount)],check=True,timeout=commit_seconds)
+    remaining = min(commit_seconds, end-monotonic())
+    if remaining <= 0:
+        raise TimeoutError('persistent commit deadline reached')
+    subprocess.run(['sync',os.fspath(mount)],check=True,timeout=remaining)
+    if monotonic() >= end:
+        raise TimeoutError('persistent commit completed after deadline')
     return seal
 
 
@@ -266,6 +280,33 @@ def selftest():
                 'toolchain_sha256':digest((root/'producer'/'toolchain').read_bytes())}
         ident = verifier(workspace)
         s = Store()
+        # Source verification must be included in the publication window.
+        clock = [0]
+        def slow_verifier(root):
+            actual = verifier(root)
+            clock[0] = limits.publish_seconds
+            return actual
+        with (patch(__name__ + '.monotonic', side_effect=lambda:clock[0]),
+              patch(__name__ + '.subprocess.Popen') as spawn):
+            reject(lambda: capture(s, 'expired', ident, workspace, limits,
+                verify_inputs=slow_verifier, quiescent=lambda:True))
+            spawn.assert_not_called()
+        assert not s.objects
+        # Scoped capture and sync share a single absolute deadline.
+        late_mount = base/'late-mount'; late_mount.mkdir()
+        clock[0] = 0
+        def late_capture(*args, **kwargs):
+            assert kwargs['deadline'] == limits.publish_seconds-5
+            clock[0] = limits.publish_seconds
+            return 'unused-seal'
+        with (patch(__name__ + '.monotonic', side_effect=lambda:clock[0]),
+              patch(__name__ + '.capture', side_effect=late_capture),
+              patch(__name__ + '.subprocess.run') as sync):
+            reject(lambda: capture_scoped_mount(late_mount,'late',ident,
+                workspace,limits,verify_inputs=verifier,
+                quiescent=lambda:True,commit_seconds=5))
+            sync.assert_not_called()
+        print('PASS: initial verification and scoped commit share absolute publication deadline')
         reject(lambda: capture(s, 'busy', ident, workspace, limits, verify_inputs=verifier, quiescent=lambda:False))
         assert not s.objects
         seal = capture(s, 'fixture', ident, workspace, limits, verify_inputs=verifier, quiescent=lambda:True)
