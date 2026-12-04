@@ -172,5 +172,123 @@ def inspect_only():
     print('NO_ALLOCATION; AGGREGATE_TRANSFER_AND_ACTUAL_ANDROID_PERSISTENCE_UNVERIFIED')
 
 
+def failed_compact_diagnosis():
+    """Read only the consumed attempt, exact VM and retained control metadata.
+
+    The Volume donor is not the mounted immutable snapshot. Its HEAD is
+    diagnostic evidence only, never a replacement source identity or pin.
+    """
+    import hashlib
+    import importlib.metadata
+    from time import monotonic
+    import modal
+    from modal.exception import NotFoundError
+    from modal_existing_input_evidence import read_bounded, SNAPSHOT
+    from modal_compact_provider import GEN, REVIEWED_VOLUME_ID, control
+    from modal_compact_completion import attempt_receipt
+    from modal_compact_topology import CompactCapacity
+    from modal_offline_producer import REPO, REPO_TREE
+    from modal_prepare_once import verify_idle
+    from modal_vm_qualification import VOLUME
+    from modal_checkpoint_transport import prefix
+    from modal_compact_acceptance import RunEvidence
+    from modal_authenticated_recovery import github_read, ROOT, META_CAP
+
+    if importlib.metadata.version('modal')!='1.6.4':
+        raise ValueError('SDK drift')
+    source='e94e6fbae1ea523571ede427d2355dd4ab328a44'
+    run_id=47437569346
+    job_id=145406612270
+    sid='sb-01M91JG2G3JEJ19EA63KX1JDVD'
+    deadline=monotonic()+100
+    run=json.loads(github_read(ROOT+'runs/'+str(run_id),META_CAP,deadline))
+    if (run.get('head_sha'),run.get('run_attempt'),run.get('conclusion'),run.get('event'),
+        run.get('repository',{}).get('full_name'))!=(source,1,'failure','push','SeanEmcee/SeanEmcee-Andarium-Red'):
+        raise ValueError('failed preparation run identity differs')
+    jobs=json.loads(github_read(ROOT+'runs/'+str(run_id)+'/jobs?filter=all&per_page=100',META_CAP,deadline))
+    if jobs.get('total_count')!=2 or len(jobs.get('jobs',[]))!=2:
+        raise ValueError('failed preparation job inventory differs')
+    rows=[j for j in jobs['jobs'] if j.get('id')==job_id and j.get('head_sha')==source
+          and j.get('run_attempt')==1 and j.get('conclusion')=='failure' and j.get('name')=='prepare']
+    if len(rows)!=1:
+        raise ValueError('failed preparation job differs')
+    logs=github_read(ROOT+'jobs/'+str(job_id)+'/logs',8*1024**2,deadline).decode()
+    for marker in ('COMPACT_PREPARATION_WRITER_ID='+sid,
+                   'ValueError: Git root or independent revision/tree mismatch: /andarium-lower/.repo/repo',
+                   'FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE'):
+        if not any(line.partition(' ')[2]==marker for line in logs.splitlines()):
+            raise ValueError('missing authenticated failed-attempt evidence')
+    workspace=modal.Workspace.from_context();workspace.hydrate()
+    if workspace.name!='seanemcee':
+        raise ValueError('workspace differs')
+    verify_idle()
+    if list(modal.Sandbox.list()):
+        raise ValueError('active Sandbox inventory')
+    handle=modal.Sandbox.from_id(sid)
+    status=handle.poll()
+    if handle.object_id!=sid or type(status) is not int:
+        raise ValueError('failed preparation termination unverified')
+    print('FAILED_PREPARATION_TERMINATED='+sid+' STATUS='+str(status),flush=True)
+    vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False);vol.hydrate()
+    if vol.object_id!=REVIEWED_VOLUME_ID:
+        raise ValueError('Volume differs')
+    receipt=read_bounded(vol,control(GEN)+'attempt.json',4096)
+    parsed=json.loads(receipt)
+    plan=CompactCapacity(234881024,156873680487,536870912,10737419,16777216)
+    if receipt!=attempt_receipt(source,GEN,8*1024**3,plan,parsed['timeout'],Decimal(parsed['compute_ceiling_usd'])):
+        raise ValueError('consumed attempt receipt differs')
+    print('CONSUMED_PREPARATION_ATTEMPT_SHA256='+hashlib.sha256(receipt).hexdigest(),flush=True)
+
+    def optional(path,cap):
+        try:return read_bounded(vol,path,cap)
+        except (NotFoundError,FileNotFoundError):return None
+
+    for label,key,cap in (('RESULT',control(GEN)+'result.json',8192),
+                          ('MANIFEST',prefix(GEN)+'manifest.json',65536)):
+        if optional(key,cap) is not None:
+            raise ValueError('unexpected failed-generation '+label)
+        print('FAILED_PREPARATION_'+label+'_ABSENT',flush=True)
+    base='aosp17/.repo/repo/.git/'
+    head=optional(base+'HEAD',256)
+    revision=None
+    if head is not None:
+        value=head.decode('ascii').strip()
+        if re.fullmatch(r'[0-9a-f]{40}',value):
+            revision=value
+        elif re.fullmatch(r'ref: refs/heads/[A-Za-z0-9_/-]+',value) and '..' not in value:
+            ref=value.removeprefix('ref: ')
+            raw=optional(base+ref,256)
+            if raw is not None:
+                revision=raw.decode('ascii').strip()
+            else:
+                packed=optional(base+'packed-refs',65536)
+                if packed is not None:
+                    candidates=[m[1] for line in packed.decode('ascii').splitlines()
+                                if (m:=re.fullmatch(r'([0-9a-f]{40}) '+re.escape(ref),line))]
+                    if len(candidates)==1:revision=candidates[0]
+        if revision is not None and not re.fullmatch(r'[0-9a-f]{40}',revision):
+            raise ValueError('invalid retained donor HEAD')
+    print('INDEPENDENT_REPO_COMMIT='+REPO+' TREE='+REPO_TREE,flush=True)
+    print('RETAINED_VOLUME_REPO_HEAD='+str(revision or 'UNRESOLVED'),flush=True)
+    print('RETAINED_VOLUME_REPO_HEAD_MATCH='+str(revision==REPO).upper(),flush=True)
+    print('SNAPSHOT_MOUNT_ROOT_HEAD_TREE_NOT_INDEPENDENTLY_READ; NO_PIN_CHANGE',flush=True)
+    verify_idle()
+    if list(modal.Sandbox.list()):
+        raise ValueError('workspace no longer idle')
+    summary=workspace.billing.summary(cycle='2026-12')
+    m,b=summary.metered_cost,summary.billed_cost
+    if any(type(v) is not Decimal or not v.is_finite() for v in (m,b)) or m<0 or b!=0:
+        raise ValueError('billing safeguard rejected')
+    print('CURRENT_GROSS_USD='+str(m)+' BILLED_USD='+str(b)+'; NOT_SETTLED_INVOICE',flush=True)
+    print('CONSERVATIVE_GROSS_PLUS_PRIOR_AND_RETRY_RESERVE_USD='+str(max(m,Decimal('1.61507752'))+16),flush=True)
+    print('FAILED_COMPACT_READ_ONLY_DIAGNOSIS_COMPLETE; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+
+
 if __name__=='__main__':
-    inspect_only()
+    import sys
+    if sys.argv[1:]==['--failed-compact-diagnosis']:
+        failed_compact_diagnosis()
+    elif not sys.argv[1:]:
+        inspect_only()
+    else:
+        raise SystemExit('explicit read-only mode required')
