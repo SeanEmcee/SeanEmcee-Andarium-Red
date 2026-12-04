@@ -1,4 +1,4 @@
-name: Andarium Red - actual read-only donor Git object delivery
+name: Andarium Red - retained Repo identity compatibility review
 on:
   push:
     branches: [build/modal-android17-readiness]
@@ -27,11 +27,11 @@ jobs:
         run: |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
-          repo_rev=83eb32ef8758d5f89bdc7237b7513e40cadd1409
+          repo_rev=d7c431b9968d928373fe9b463a51d304d3b2c48a
           manifest_rev=b51a0c449a3279ca55fb6d4d91d2143e42e2fff5
           git clone --no-checkout --branch stable https://github.com/GerritCodeReview/git-repo.git "$RUNNER_TEMP/repo-source"
           git -C "$RUNNER_TEMP/repo-source" checkout --detach "$repo_rev"
-          test "$(git -C "$RUNNER_TEMP/repo-source" rev-parse HEAD^{tree})" = 466b0476f47aa62e4f64e385214cc55e315aa028
+          test "$(git -C "$RUNNER_TEMP/repo-source" rev-parse HEAD^{tree})" = ef07fad6abcb54fef7e459f24031d8ce7bc64081
           git init -q "$RUNNER_TEMP/manifest-source"
           git -C "$RUNNER_TEMP/manifest-source" fetch --no-tags --depth 1 https://github.com/LineageOS/android.git "$manifest_rev"
           git -C "$RUNNER_TEMP/manifest-source" checkout --detach FETCH_HEAD
@@ -43,9 +43,28 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/local-control"
           offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
-          timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --initialize-control --aosp "$RUNNER_TEMP/local-control" --kernarium "$RUNNER_TEMP/Kernarium" --repo-source "$RUNNER_TEMP/repo-source" --manifest-source "$RUNNER_TEMP/manifest-source" --repo-revision 83eb32ef8758d5f89bdc7237b7513e40cadd1409 --repo-tree 466b0476f47aa62e4f64e385214cc55e315aa028 --seconds 170 --max-lfs-bytes 1
+          timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --initialize-control --aosp "$RUNNER_TEMP/local-control" --kernarium "$RUNNER_TEMP/Kernarium" --repo-source "$RUNNER_TEMP/repo-source" --manifest-source "$RUNNER_TEMP/manifest-source" --repo-revision d7c431b9968d928373fe9b463a51d304d3b2c48a --repo-tree ef07fad6abcb54fef7e459f24031d8ce7bc64081 --seconds 170 --max-lfs-bytes 1
           test ! -e "$RUNNER_TEMP/local-control/.andarium-red-source-checkpoint.json"
           echo ACTUAL_FRESH_OFFLINE_REPO_CONTROL_QUALIFICATION_PASS
+          timeout 20s "${offline[@]}" env PYTHONPATH="$PWD/tools" python3 -B - "$RUNNER_TEMP/local-control" <<'PY'
+          from pathlib import Path
+          import sys
+          from modal_offline_repo import Guard, check_git_root
+          root=Path(sys.argv[1])/'.repo'
+          path=root/'repo'
+          rev='d7c431b9968d928373fe9b463a51d304d3b2c48a'
+          tree='ef07fad6abcb54fef7e459f24031d8ce7bc64081'
+          g=Guard(15,1)
+          check_git_root(g,path,root,rev,tree)
+          for expected,wrong_tree,prefix in (
+              ('83eb32ef8758d5f89bdc7237b7513e40cadd1409',tree,'Git revision mismatch:'),
+              (rev,'466b0476f47aa62e4f64e385214cc55e315aa028','Git tree mismatch:')):
+              try:check_git_root(g,path,root,expected,wrong_tree)
+              except ValueError as exc:
+                  assert str(exc).startswith(prefix),str(exc)
+              else:raise AssertionError('mismatched pin admitted')
+          print('ACTUAL_REPO_RETAINED_REVISION_AND_TREE_REJECTION_PASS; NO_PRODUCTION_PIN_CHANGE',flush=True)
+          PY
       - name: Fetch actual pinned selected project objects without checkout
         run: |
           set -euo pipefail
@@ -87,7 +106,7 @@ jobs:
           assert len(required_blobs(guard,root,path,rev)[1])==17
           assert deliver_missing_blobs(guard,root,donor,path,rev,197200)==197200
           assert deliver_missing_blobs(guard,root,donor,path,rev,0)==0
-          qualify_scoped_sync(root,kernarium,'83eb32ef8758d5f89bdc7237b7513e40cadd1409','466b0476f47aa62e4f64e385214cc55e315aa028',path,110)
+          qualify_scoped_sync(root,kernarium,'d7c431b9968d928373fe9b463a51d304d3b2c48a','ef07fad6abcb54fef7e459f24031d8ce7bc64081',path,110)
           print('ACTUAL_READ_ONLY_DONOR_GIT_DELIVERY_AND_OFFLINE_CHECKOUT_PASS',flush=True)
           PY
           timeout 180s sudo unshare --mount --net --propagation private bash -c '

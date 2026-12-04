@@ -80,10 +80,20 @@ def check_git_root(guard, path, boundary, revision, tree=None):
         raise ValueError('independent Git identity required')
     lines=guard.git(path,'rev-parse','--path-format=absolute','--show-toplevel',
                     '--absolute-git-dir','--git-common-dir','HEAD','HEAD^{tree}').decode().splitlines()
-    if (len(lines)!=5 or Path(lines[0]).resolve(strict=True)!=path or
-        any(not Path(x).resolve(strict=True).is_relative_to(boundary) for x in lines[1:3]) or
-        lines[3]!=revision or (tree is not None and lines[4]!=tree)):
-        raise ValueError('Git root or independent revision/tree mismatch: '+str(path))
+    # Distinguish identity failures without accepting a different pin or
+    # exposing arbitrary Git output. Preserve all original confinement checks.
+    if len(lines)!=5:
+        raise ValueError('Git identity field count differs: '+str(path))
+    if Path(lines[0]).resolve(strict=True)!=path:
+        raise ValueError('Git worktree root mismatch: '+str(path))
+    if any(not Path(x).resolve(strict=True).is_relative_to(boundary) for x in lines[1:3]):
+        raise ValueError('Git metadata escapes boundary: '+str(path))
+    if not HEX40.fullmatch(lines[3]) or not HEX40.fullmatch(lines[4]):
+        raise ValueError('invalid observed Git revision/tree: '+str(path))
+    if lines[3]!=revision:
+        raise ValueError('Git revision mismatch: '+str(path)+' expected='+revision+' actual='+lines[3])
+    if tree is not None and lines[4]!=tree:
+        raise ValueError('Git tree mismatch: '+str(path)+' expected='+tree+' actual='+lines[4])
     if guard.git(path,'status','--porcelain','--untracked-files=normal'):
         raise ValueError('dirty Git checkout: '+str(path))
 
