@@ -197,3 +197,97 @@ def authenticate_readonly_runtime(deadline,*,fetch=github_read):
         'sandbox_id':READONLY_VM,'readonly_mount':True,'donor_views':5,
         'snapshot_sample':True,'manifest_projects':1239,'private_namespace':True,
         'terminated':True,'writable_checkpoint':False,'wire_quota_verified':False}
+
+
+# Historical synthetic writable qualification, not Android preparation.
+WRITABLE_RUN=47424802047
+WRITABLE_SOURCE='97408b572b179e6be3efaa1b28ee823674b46746'
+WRITABLE_WORKFLOW='.github/workflows/andarium-writable-runtime-retry.yml'
+WRITABLE_ROUTE_JOB=145362387934
+WRITABLE_JOB=145362463236
+WRITABLE_SKIPPED_JOB=145362465940
+WRITABLE_VM='sb-01M91DY405K417X8QSTAY4MAWY'
+WRITABLE_MARKERS=(
+    "WRITABLE_QUALIFICATION_ADMISSION_PASS RESERVE_USD=0.22267200 PERSISTENT_RESERVE_BYTES=12595200 TRANSFER_RESERVE_BYTES=83935232",
+    "WRITABLE_QUALIFICATION_SANDBOX_ID=sb-01M91DY405K417X8QSTAY4MAWY",
+    "WRITABLE_QUALIFICATION_SOURCE_BYTES=315318",
+    "WRITABLE_MOUNT_DIAGNOSTIC={\"descriptor_id\":34,\"descriptor_readonly\":false,\"path_readonly\":false,\"rows\":[{\"id\":33,\"mount\":{\"ro\":1,\"rw\":0},\"super\":{\"ro\":1,\"rw\":0}},{\"id\":34,\"mount\":{\"ro\":0,\"rw\":1},\"super\":{\"ro\":0,\"rw\":1}}],\"stage\":\"before_generation\"}",
+    "WRITABLE_MOUNT_DIAGNOSTIC={\"descriptor_id\":34,\"descriptor_readonly\":false,\"path_readonly\":false,\"rows\":[{\"id\":33,\"mount\":{\"ro\":1,\"rw\":0},\"super\":{\"ro\":1,\"rw\":0}},{\"id\":34,\"mount\":{\"ro\":0,\"rw\":1},\"super\":{\"ro\":0,\"rw\":1}}],\"stage\":\"before_setup\"}",
+    "WRITABLE_MOUNT_DIAGNOSTIC={\"descriptor_id\":34,\"descriptor_readonly\":false,\"path_readonly\":false,\"rows\":[{\"id\":33,\"mount\":{\"ro\":1,\"rw\":0},\"super\":{\"ro\":1,\"rw\":0}},{\"id\":34,\"mount\":{\"ro\":0,\"rw\":1},\"super\":{\"ro\":0,\"rw\":1}}],\"stage\":\"after_commit\"}",
+    "WRITABLE_QUALIFICATION_LOCAL_RESULT={\"donor_views\":5,\"encoded_bytes\":2110891,\"generation\":\"layer-compact-dedup-qualification-20261204-routing-fixed-once\",\"identity\":{\"build_number\":\"1001\",\"kernarium\":\"fbe12ee72d195f0241c4fc24090a98b259026604\",\"kernel_sha256\":\"3517c0e56f361e1993fd9da91dda03be30853054f665834d50a8c15531d188ea\",\"out_path\":\"/work/aosp17/out/andarium-red-userdebug\",\"phase\":\"source-prepared\",\"prepared_source_sha256\":\"afbd8d7d0f9288432fd59f8d7c46f3c19c71e81daa407b02a90aa6e5fabf25cb\",\"red\":\"9c8ef6179fc2eac39b206f6afdd2beff350aa999\",\"snapshot\":\"im-01M83T5HTZS15J4ARK4DE1JYMA\",\"source_path\":\"/work/aosp17\",\"toolchain_sha256\":\"d71de722215875fa593e897143f8f9b164be07dc72a4bb4823bf17f42c2dfe73\",\"variant\":\"userdebug\"},\"manifest_sha256\":\"efe42332e35dd8db87ebb6861b383afc69a36aacaeea916de91b1424eef49dba\"}",
+    "WRITABLE_QUALIFICATION_TERMINATED=sb-01M91DY405K417X8QSTAY4MAWY",
+    "WRITABLE_QUALIFICATION_INDEPENDENT_FULL_READBACK_BYTES=67108864 ENCODED_BYTES=2110891",
+    "WRITABLE_QUALIFICATION_FINAL_METER_USD=1.94932453 OBSERVED_DELTA_USD=0E-8",
+    "WRITABLE_RUNTIME_QUALIFICATION_PASS; SYNTHETIC_ONLY; FULL_PREPARATION_LOCKED",
+)
+WRITABLE_PREFIXES=tuple(dict.fromkeys(x.split('=',1)[0].split(' ',1)[0].split(';',1)[0] for x in WRITABLE_MARKERS))
+
+
+def authenticate_writable_runtime(deadline,*,fetch=github_read):
+    """Authenticate exact successful route, execution and independent recovery.
+
+    The synthetic image is not an Android checkpoint. No provider calls,
+    fresh account capacity, new authorization or wire-byte quota implied.
+    """
+    from datetime import datetime,timedelta
+    def get(path,cap):
+        remaining(deadline)
+        raw=fetch(ROOT+path,cap,deadline)
+        remaining(deadline)
+        if not isinstance(raw,bytes) or not 0<len(raw)<=cap:
+            raise ValueError('writable evidence outside byte bound')
+        return raw
+    def meta():
+        v=json.loads(get('runs/'+str(WRITABLE_RUN),META_CAP))
+        expected={'id':WRITABLE_RUN,'head_sha':WRITABLE_SOURCE,'path':WRITABLE_WORKFLOW,
+            'head_branch':BRANCH,'event':'push','run_attempt':1,'status':'completed','conclusion':'success'}
+        if any(v.get(k)!=val for k,val in expected.items()) or v.get('repository',{}).get('full_name')!=REPO or v.get('head_repository',{}).get('full_name')!=REPO:
+            raise ValueError('historical writable run differs')
+    def timestamp(value):
+        if not isinstance(value,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z',value):
+            raise ValueError('invalid writable timestamp')
+        return datetime.fromisoformat(value[:-1]+'+00:00')
+    def markers(job,step_name,number,expected,prefixes,max_seconds):
+        steps=[s for s in job.get('steps',[]) if s.get('name')==step_name]
+        if len(steps)!=1 or steps[0].get('number')!=number or steps[0].get('status')!='completed' or steps[0].get('conclusion')!='success':
+            raise ValueError('writable evidence step differs')
+        start=timestamp(steps[0]['started_at'])
+        end=timestamp(steps[0]['completed_at'])+timedelta(seconds=1)
+        if not 0<(end-start).total_seconds()<=max_seconds:
+            raise ValueError('writable evidence step outside deadline')
+        found=[];times=[]
+        for line in get('jobs/'+str(job['id'])+'/logs',LOG_CAP).decode('utf-8').splitlines():
+            stamp,sep,body=line.partition(' ')
+            if not sep or not any(body.startswith(p) for p in prefixes):continue
+            t=timestamp(stamp)
+            if not start<=t<end:
+                raise ValueError('writable evidence outside actual step')
+            found.append(body);times.append(t)
+        if tuple(found)!=expected or times!=sorted(times) or len(set(times))!=len(times):
+            raise ValueError('writable receipt markers changed or ambiguous')
+        return times
+    meta()
+    v=json.loads(get('runs/'+str(WRITABLE_RUN)+'/jobs?filter=all&per_page=100',META_CAP))
+    jobs=v.get('jobs')
+    if v.get('total_count')!=3 or not isinstance(jobs,list) or len(jobs)!=3:
+        raise ValueError('ambiguous writable job inventory')
+    expected={WRITABLE_ROUTE_JOB:('route','success'),WRITABLE_JOB:('qualification','success'),WRITABLE_SKIPPED_JOB:('review','skipped')}
+    by_id={}
+    for job in jobs:
+        jid=job.get('id')
+        if jid not in expected or jid in by_id or (job.get('name'),job.get('conclusion'))!=expected[jid] or job.get('run_id')!=WRITABLE_RUN or job.get('head_sha')!=WRITABLE_SOURCE or job.get('run_attempt')!=1 or job.get('status')!='completed':
+            raise ValueError('historical writable job differs')
+        by_id[jid]=job
+    route_times=markers(by_id[WRITABLE_ROUTE_JOB],'Classify actual push from Git commit metadata',3,('WRITABLE_PUSH_ROUTE=qualification',),('WRITABLE_PUSH_ROUTE',),181)
+    times=markers(by_id[WRITABLE_JOB],'Separate authorized single writable retry',5,WRITABLE_MARKERS,WRITABLE_PREFIXES,421)
+    if route_times[-1]>=times[0] or (times[7]-times[1]).total_seconds()>300:
+        raise ValueError('writable allocation/termination chronology differs')
+    result=json.loads(WRITABLE_MARKERS[6].split('=',1)[1])
+    meta()
+    remaining(deadline)
+    return {'run_id':WRITABLE_RUN,'job_id':WRITABLE_JOB,'source':WRITABLE_SOURCE,
+        'sandbox_id':WRITABLE_VM,'generation':result['generation'],
+        'manifest_sha256':result['manifest_sha256'],'logical_sha256':result['identity']['prepared_source_sha256'],
+        'logical_bytes':67108864,'encoded_bytes':result['encoded_bytes'],'donor_views':5,
+        'effective_writable_mount':True,'terminated':True,'independent_recovery':True,
+        'synthetic_only':True,'wire_quota_verified':False}

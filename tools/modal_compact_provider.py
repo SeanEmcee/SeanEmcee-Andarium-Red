@@ -134,10 +134,10 @@ def compute_reserve(rates):
 
 
 def require_runtime_qualification():
-    # No authenticated workspace wire-byte meter / bounded provider mount
-    # qualification exists yet. Do not let a new approval alone unlock this
-    # candidate. Remove only with independently supported evidence and tests.
-    raise ValueError('compact writable checkpoint runtime and aggregate transfer admission unverified')
+    # Both historical runtime prerequisites are now authenticated in the
+    # transaction constructor. Neither proves an aggregate wire-byte quota.
+    # Keep the independent transfer lock until enforceable bounds are proven.
+    raise ValueError('compact aggregate transfer admission unverified')
 
 
 class CompactTransaction:
@@ -155,8 +155,9 @@ class CompactTransaction:
         admit(plan,evidence,deadline)
         # Authenticate the historical actual read-only prerequisite before
         # contacting provider resources. It grants no writable authority.
-        from modal_authenticated_recovery import authenticate_readonly_runtime
+        from modal_authenticated_recovery import authenticate_readonly_runtime, authenticate_writable_runtime
         self.readonly_runtime=authenticate_readonly_runtime(deadline)
+        self.writable_runtime=authenticate_writable_runtime(deadline)
         if importlib.metadata.version('modal')!='1.6.4':
             raise ValueError('reviewed Modal SDK drift')
         self.modal=modal;self.plan=plan;self.source=source;self.evidence=evidence
