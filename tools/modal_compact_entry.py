@@ -13,7 +13,7 @@ def main(args):
     from modal_compact_guest import run_guest
     from modal_dependency_ingress import encode
     volume=Path(VOLUME_MOUNT)
-    mount_identity(volume,readonly=False)
+    mount_identity(volume,readonly=False,provider_root=True)
     plan,budget,end,doc=checked_request(args[0].encode(),args[1],Path('/andarium-tools'),volume)
     # Local exclusive marker consumes this guest invocation, even on error.
     fd=os.open('/andarium-compact-executed',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)

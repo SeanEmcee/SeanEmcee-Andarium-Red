@@ -4,6 +4,7 @@ No launch entry point, provider credentials, allocations or automatic retry.
 The existing raw launcher remains locked. Provider adapters must establish
 actual single-writer scope, termination and authenticated account evidence.
 """
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -12,7 +13,7 @@ from time import monotonic
 
 from modal_changed_layer import remaining
 from modal_checkpoint_transport import prefix, SHA
-from modal_dependency_ingress import encode, owner_gate
+from modal_dependency_ingress import encode, owner_gate, TIB, TOTAL_CAP
 from modal_compact_layer import verify, validate, format_for_generation
 from modal_compact_topology import CompactCapacity
 from modal_isolated_prepare import verify_recovery_receipts, KERNEL_SHA
@@ -30,14 +31,87 @@ def control(generation):
     return 'andarium-qualification/'+generation.removeprefix('layer-')+'/'
 
 
-def admit(plan,evidence,deadline):
+# Explicit owner clarification: workspace-wide Modal dashboard task egress,
+# not all physical SDK transport. Retain the conservative application reserve.
+EGRESS_METRIC='modal-workspace-usage-billing-network-egress'
+DASHBOARD_KEYS={'workspace','observed_utc','storage_upper_bytes','egress_upper_bytes',
+                'storage_allowance_bytes','egress_allowance_bytes','included_compute_usd',
+                'monthly_limit_usd','out_of_pocket_limit_usd'}
+WINDOW_KEYS={'dashboard','admitted_utc','expires_utc','egress_metric','sha256'}
+
+
+def utc(value):
+    if not isinstance(value,str):
+        raise ValueError('explicit UTC observation required')
+    stamp=datetime.fromisoformat(value)
+    if stamp.tzinfo is None or stamp.utcoffset()!=timedelta(0):
+        raise ValueError('UTC observation required')
+    return stamp
+
+
+def check_dashboard(dashboard):
+    # Same non-time bounds as original owner_gate, which remains unchanged.
+    if not isinstance(dashboard,dict) or set(dashboard)!=DASHBOARD_KEYS or dashboard['workspace']!='seanemcee':
+        raise ValueError('workspace dashboard evidence differs')
+    for k in ('storage_upper_bytes','egress_upper_bytes','storage_allowance_bytes','egress_allowance_bytes'):
+        if type(dashboard[k]) is not int or dashboard[k]<0:
+            raise ValueError('invalid dashboard capacity')
+    from modal_changed_layer import GIB
+    if (dashboard['storage_allowance_bytes']!=TIB or dashboard['egress_allowance_bytes']!=TIB or
+        dashboard['storage_upper_bytes']+TOTAL_CAP+GIB>TIB or dashboard['egress_upper_bytes']+TOTAL_CAP+GIB>TIB):
+        raise ValueError('included capacity unavailable')
+    for k,v in (('included_compute_usd',30),('monthly_limit_usd',30),('out_of_pocket_limit_usd',0)):
+        if type(dashboard[k]) is not int or dashboard[k]!=v:
+            raise ValueError('dashboard spending differs')
+    return utc(dashboard['observed_utc'])
+
+
+def make_window(dashboard,now,expires):
+    """Freeze the exact admitted dashboard and absolute execution deadline."""
+    observed=check_dashboard(dashboard)
+    if not observed<=now<=observed+timedelta(minutes=15) or not now<expires<=observed+timedelta(minutes=30):
+        raise ValueError('dashboard observation or execution window invalid')
+    # Canonical copy prevents aliasing the input dict. Digest is integrity,
+    # not standalone authority: controller pins exact approval-only Git commit.
+    body={'dashboard':json.loads(encode(dashboard)),'admitted_utc':now.isoformat(),
+          'expires_utc':expires.isoformat(),'egress_metric':EGRESS_METRIC}
+    return body|{'sha256':hashlib.sha256(encode(body)).hexdigest()}
+
+
+def window_dashboard(evidence,now,*,fresh=False):
+    if not isinstance(evidence,dict) or set(evidence)!=WINDOW_KEYS:
+        raise ValueError('exact compact authorization window required')
+    body={k:v for k,v in evidence.items() if k!='sha256'}
+    if evidence['sha256']!=hashlib.sha256(encode(body)).hexdigest() or evidence['egress_metric']!=EGRESS_METRIC:
+        raise ValueError('compact authorization window changed')
+    dashboard=evidence['dashboard']
+    observed=check_dashboard(dashboard)
+    admitted=utc(evidence['admitted_utc'])
+    expires=utc(evidence['expires_utc'])
+    if not observed<=admitted<=observed+timedelta(minutes=15) or not admitted<=now<expires<=observed+timedelta(minutes=30):
+        raise ValueError('compact authorization expired or inconsistent')
+    if fresh and now>observed+timedelta(minutes=15):
+        raise ValueError('dashboard expired before claim')
+    return dashboard,expires
+
+
+def admit(plan,evidence,deadline,*,fresh=False):
     if type(plan) is not CompactCapacity:
         raise ValueError('explicit compact capacity required')
-    owner_gate(evidence,deadline)
+    if isinstance(evidence,dict) and set(evidence)==DASHBOARD_KEYS:
+        # Historical fixture/legacy caller remains on original strict gate.
+        # The production controller always constructs an admitted window.
+        owner_gate(evidence,deadline)
+        dashboard=evidence
+    else:
+        now=datetime.now(timezone.utc)
+        dashboard,expires=window_dashboard(evidence,now,fresh=fresh)
+        if now+timedelta(seconds=remaining(deadline))>expires:
+            raise ValueError('compact relative deadline extends authorization')
     plan.validate()
-    if (plan.storage_used!=evidence['storage_upper_bytes'] or
-        plan.egress_used!=evidence['egress_upper_bytes']):
-        raise ValueError('compact plan differs from fresh dashboard')
+    if (plan.storage_used!=dashboard['storage_upper_bytes'] or
+        plan.egress_used!=dashboard['egress_upper_bytes']):
+        raise ValueError('compact plan differs from admitted dashboard')
     remaining(deadline)
 
 
@@ -140,6 +214,6 @@ def complete(*,source,generation,ident,seal,logical,encoded_count,plan,evidence,
     remaining(deadline)
     if terminated() is not True:
         raise ValueError('compact writer termination changed')
-    remaining(deadline)
+    admit(plan,evidence,deadline)
     return {'source':source,'generation':generation,
             'attempt_sha256':proof['attempt_sha256'],'result_sha256':proof['result_sha256']}

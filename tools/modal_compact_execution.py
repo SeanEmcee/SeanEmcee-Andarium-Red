@@ -85,6 +85,13 @@ def checked_request(raw,expected,tools,volume):
     if type(doc['seconds']) is not int or type(doc['duration']) is not int or not 0<doc['seconds']<=doc['duration']<=1800:
         raise ValueError('invalid guest time bounds')
     deadline=monotonic()+doc['seconds']
+    from modal_compact_completion import WINDOW_KEYS, window_dashboard
+    if isinstance(doc['dashboard'],dict) and set(doc['dashboard'])==WINDOW_KEYS:
+        from datetime import datetime, timezone
+        now=datetime.now(timezone.utc)
+        _,expires=window_dashboard(doc['dashboard'],now)
+        # Transmission time cannot renew the absolute controller window.
+        deadline=min(deadline,monotonic()+int((expires-now).total_seconds()))
     budget.cutoff(deadline)
     from modal_compact_completion import admit
     admit(plan,doc['dashboard'],deadline)

@@ -16,7 +16,7 @@ from time import monotonic
 
 from modal_checkpoint_transport import prefix, CHUNK, MANIFEST_CAP
 from modal_compact_topology import CompactCapacity, CONTROL_RESERVE
-from modal_compact_completion import admit, attempt_receipt, complete, control
+from modal_compact_completion import admit, attempt_receipt, complete, control, make_window, window_dashboard
 from modal_compact_runtime import single_volume_mount
 from modal_changed_layer import remaining, GIB
 from modal_dependency_ingress import owner_gate
@@ -170,18 +170,10 @@ REVIEWED_VOLUME_ID='vo-qMUpcfTdKql3qArt9rksTX'
 
 
 def check_preparation_window(evidence,duration,now):
-    """Reject a window which would expire under the existing owner gate.
-
-    owner_gate is intentionally unchanged. A fresh admission does not grant
-    permission to silently extend its repeated 15-minute freshness check.
-    """
+    """Initial evidence fresh; no expiry extension or automatic refresh."""
     if type(duration) is not int or not 900<=duration<=1800:
         raise ValueError('invalid reviewed preparation duration')
-    observed=datetime.fromisoformat(evidence['observed_utc'])
-    if observed.tzinfo is None or now.tzinfo is None or observed>now:
-        raise ValueError('invalid preparation observation time')
-    if now+timedelta(seconds=duration)>observed+timedelta(minutes=15):
-        raise ValueError('preparation deadline exceeds current repeated dashboard freshness window')
+    make_window(evidence,now,now+timedelta(seconds=duration))
     return duration
 
 
@@ -215,10 +207,10 @@ def verify_runtime_bindings(modal,volume,readonly,writable,read):
 
 
 def require_runtime_qualification():
-    # Both historical runtime prerequisites are now authenticated in the
-    # transaction constructor. Neither proves an aggregate wire-byte quota.
-    # Keep the independent transfer lock until enforceable bounds are proven.
-    raise ValueError('compact aggregate transfer admission unverified')
+    # Owner has clarified the dashboard metric; conservative four-transfer
+    # reservation remains. No production launcher may run until exact
+    # configuration, single-use dispatch and final reconciliation are wired.
+    raise ValueError('compact launcher and final workspace admission integration unverified')
 
 
 class CompactTransaction:
@@ -231,13 +223,15 @@ class CompactTransaction:
     def __init__(self,modal,root,env):
         doc,plan,source=reviewed_approval(root,env)
         evidence=doc['dashboard']
+        start=monotonic()
         now=datetime.now(timezone.utc)
         duration=authorized_duration(evidence,now)
         check_preparation_window(evidence,duration,now)
         if doc['volume_id']!=REVIEWED_VOLUME_ID:
             raise ValueError('authorization Volume differs from authenticated inventory')
-        deadline=monotonic()+duration
-        admit(plan,evidence,deadline)
+        deadline=start+duration
+        evidence=make_window(evidence,now,now+timedelta(seconds=duration))
+        admit(plan,evidence,deadline,fresh=True)
         # Authenticate the historical actual read-only prerequisite before
         # contacting provider resources. It grants no writable authority.
         from modal_authenticated_recovery import authenticate_readonly_runtime, authenticate_writable_runtime
@@ -246,6 +240,8 @@ class CompactTransaction:
         if importlib.metadata.version('modal')!='1.6.4':
             raise ValueError('reviewed Modal SDK drift')
         self.modal=modal;self.plan=plan;self.source=source;self.evidence=evidence
+        from modal_dependency_ingress import encode
+        self._window_bytes=encode(evidence)
         self.source_root=Path(root).resolve(strict=True)
         self.duration=duration;self.deadline=deadline
         self.state='reviewed';self.writer_id=None
@@ -269,6 +265,9 @@ class CompactTransaction:
 
     def check_spending(self):
         remaining(self.deadline)
+        from modal_dependency_ingress import encode
+        if encode(self.evidence)!=self._window_bytes:
+            raise ValueError('admitted dashboard window mutated')
         admit(self.plan,self.evidence,self.deadline)
         if compute_reserve(self.workspace.billing.rates())!=self.estimate:
             raise ValueError('authenticated rate drift')
@@ -298,6 +297,7 @@ class CompactTransaction:
         self.state='failed'
         try:
             require_runtime_qualification()
+            admit(self.plan,self.evidence,self.deadline,fresh=True)
             self.check_spending()
             verify_idle()
             pins(self.retained_read(MANIFEST,CAP))
@@ -313,6 +313,7 @@ class CompactTransaction:
             raw=attempt_receipt(self.source,GEN,8*GIB,self.plan,self.duration,self.estimate)
             self.check_spending()
             verify_idle()
+            admit(self.plan,self.evidence,self.deadline,fresh=True)
             self.write_control(control(GEN)+'attempt.json',raw,4096)
             self.check_spending()
             verify_idle()

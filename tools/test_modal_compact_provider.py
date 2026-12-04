@@ -97,7 +97,14 @@ def adapter():
     # Exercise the future state transitions ONLY under a fixture override of
     # the runtime lock. No live SDK calls or actual provider mutation.
     tx.state='reviewed';tx.plan=PLAN;tx.source='d'*40;tx.duration=1200;tx.estimate=RATE
-    tx.deadline=monotonic()+120;tx.volume=vol;tx.volume_id=vol.object_id;tx.evidence={}
+    tx.deadline=monotonic()+120;tx.volume=vol;tx.volume_id=vol.object_id
+    from datetime import timedelta
+    from modal_compact_completion import make_window
+    now=datetime.now(timezone.utc)
+    dash={'workspace':'seanemcee','observed_utc':now.isoformat(),'storage_upper_bytes':PLAN.storage_used,
+          'egress_upper_bytes':PLAN.egress_used,'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
+          'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+    tx.evidence=make_window(dash,now,now+timedelta(seconds=180))
     tx.control_budget=provider.ControlBudget()
     tx.check_spending=Mock();tx.reconcile.reset_mock()
     root=b'root receipt'

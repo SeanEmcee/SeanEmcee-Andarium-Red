@@ -1,5 +1,5 @@
 """New exact compact command and pinned SDK contract; no provider calls."""
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from decimal import Decimal
 import hashlib
 import importlib.metadata
@@ -16,7 +16,7 @@ from unittest.mock import patch
 import modal_compact_execution as e
 import modal_compact_provider as provider
 import modal_prepare_once as original
-from modal_compact_completion import attempt_receipt,control
+from modal_compact_completion import attempt_receipt,control,make_window
 from modal_compact_runtime import PhaseBudget
 from modal_compact_topology import CompactCapacity,GIB
 from modal_checkpoint_transport import PINS
@@ -69,7 +69,8 @@ def command_protocol():
     files=e.source_bundle(ROOT)
     expected=e.seals(files)
     assert e.GEN==provider.GEN
-    evidence=dashboard()
+    now=datetime.now(timezone.utc)
+    evidence=make_window(dashboard()|{'observed_utc':now.isoformat()},now,now+timedelta(seconds=1200))
     raw=e.request(SOURCE,PLAN,evidence,1200,RATE,BUDGET,1000,files)
     digest=hashlib.sha256(raw).hexdigest()
     with tempfile.TemporaryDirectory() as td:
@@ -81,6 +82,20 @@ def command_protocol():
         plan,budget,deadline,doc=e.checked_request(raw,digest,tools,vol)
         assert plan==PLAN and budget==BUDGET and doc['sources']==expected
         assert 0<deadline-monotonic()<=1000
+        # Admission was fresh, but 15 minutes have elapsed in transit/runtime.
+        # A relative 1000-second guest request must not renew the original
+        # absolute expiry; a viable shorter phase window remains.
+        delayed_now=datetime.now(timezone.utc)
+        observed=delayed_now-timedelta(minutes=15,seconds=10)
+        delayed=make_window(dashboard()|{'observed_utc':observed.isoformat()},
+                            observed,observed+timedelta(minutes=30))
+        late=e.request(SOURCE,PLAN,delayed,1200,RATE,BUDGET,1000,files)
+        _,_,late_end,_=e.checked_request(late,hashlib.sha256(late).hexdigest(),tools,vol)
+        assert 780<late_end-monotonic()<=890
+        expired=make_window(dashboard()|{'observed_utc':(delayed_now-timedelta(minutes=31)).isoformat()},
+                            delayed_now-timedelta(minutes=31),delayed_now-timedelta(minutes=1))
+        stale=e.request(SOURCE,PLAN,expired,1200,RATE,BUDGET,1000,files)
+        reject(lambda:e.checked_request(stale,hashlib.sha256(stale).hexdigest(),tools,vol))
         reject(lambda:e.checked_request(raw,'0'*64,tools,vol))
         reject(lambda:e.request(SOURCE,PLAN,evidence,1200,RATE,BUDGET,600,files))
         entry=tools/e.ENTRY

@@ -8,6 +8,12 @@ from modal_authenticated_recovery import READONLY_VM,WRITABLE_VM
 from modal_writable_runtime_retry import FAILED_VM,FAILED_GEN,CONSUMED_GEN
 from modal_checkpoint_transport import PINS,encode,prefix
 from modal_prepare_once import authorized_duration
+from modal_changed_layer import GIB
+from modal_compact_completion import make_window, window_dashboard, admit, EGRESS_METRIC
+from modal_compact_topology import CompactCapacity
+from modal_dependency_ingress import owner_gate
+from time import monotonic
+from dataclasses import replace
 
 def reject(fn):
     try:fn()
@@ -16,17 +22,50 @@ def reject(fn):
 
 def main():
     now=datetime(2026,12,4,21,16,0,tzinfo=timezone.utc)
-    fresh={'observed_utc':now.isoformat()}
-    # The previous duration helper alone admits a window which will fail
-    # the repeated owner_gate freshness check before completion.
+    fresh={'workspace':'seanemcee','observed_utc':now.isoformat(),
+           'storage_upper_bytes':146*GIB,'egress_upper_bytes':0,
+           'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
+           'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
     old=authorized_duration(fresh,now)
-    assert old>900
-    reject(lambda:p.check_preparation_window(fresh,old,now))
-    assert p.check_preparation_window(fresh,900,now)==900
-    reject(lambda:p.check_preparation_window(fresh,900,now+timedelta(seconds=1)))
+    assert old>900 and p.check_preparation_window(fresh,old,now)==old
+    assert p.check_preparation_window(fresh,900,now+timedelta(seconds=1))==900
     reject(lambda:p.check_preparation_window(fresh,899,now))
-    reject(lambda:p.check_preparation_window({'observed_utc':(now+timedelta(seconds=1)).isoformat()},900,now))
-    print('PREPARATION_FRESHNESS_CONFLICT_REPRODUCED_AND_REJECTED_BEFORE_PROVIDER_ACCESS',flush=True)
+    reject(lambda:p.check_preparation_window(fresh,1800,now+timedelta(seconds=1)))
+    reject(lambda:p.check_preparation_window(fresh,900,now+timedelta(minutes=15,seconds=1)))
+    reject(lambda:p.check_preparation_window(fresh|{'observed_utc':(now+timedelta(seconds=1)).isoformat()},900,now))
+    expires=now+timedelta(minutes=29)
+    window=make_window(fresh,now,expires)
+    assert window['egress_metric']==EGRESS_METRIC
+    assert window_dashboard(window,now+timedelta(minutes=20))==(fresh,expires)
+    reject(lambda:window_dashboard(window,now+timedelta(minutes=20),fresh=True))
+    reject(lambda:window_dashboard(window,expires))
+    reject(lambda:window_dashboard(window,now-timedelta(seconds=1)))
+    reject(lambda:window_dashboard(window|{'expires_utc':(expires+timedelta(seconds=1)).isoformat()},now))
+    reject(lambda:window_dashboard(window|{'egress_metric':'all-sdk-wire-bytes'},now))
+    reject(lambda:make_window(fresh|{'out_of_pocket_limit_usd':1},now,expires))
+    reject(lambda:make_window(fresh|{'storage_allowance_bytes':0},now,expires))
+    original=fresh.copy()
+    fresh['storage_upper_bytes']=147*GIB
+    assert window['dashboard']==original
+    plan=CompactCapacity(224*1024**2,146*GIB,0,0,0)
+    # Freeze wall clock for exact deterministic boundary tests. Monotonic
+    # deadlines are deliberately shorter than the remaining absolute time.
+    with patch('modal_compact_completion.datetime') as clock:
+        clock.fromisoformat.side_effect=datetime.fromisoformat
+        clock.now.return_value=now+timedelta(minutes=20)
+        admit(plan,window,monotonic()+60)
+        reject(lambda:admit(plan,window,monotonic()+600))
+        reject(lambda:admit(plan,window,monotonic()+60,fresh=True))
+        reject(lambda:admit(replace(plan,storage_used=147*GIB),window,monotonic()+60))
+        reject(lambda:admit(replace(plan,outstanding_storage=4*GIB),window,monotonic()+60))
+        reject(lambda:admit(replace(plan,outstanding_egress=GIB),window,monotonic()+60))
+    # The legacy ingress guard remains fresh throughout its own execution.
+    with patch('modal_dependency_ingress.datetime') as clock:
+        clock.fromisoformat.side_effect=datetime.fromisoformat
+        clock.now.return_value=now+timedelta(minutes=20)
+        reject(lambda:owner_gate(original,monotonic()+60))
+    assert plan.transfer_reserve==4*plan.remote_bytes+32*1024**2
+    print('COMPACT_IMMUTABLE_ADMISSION_WINDOW_AND_UNCHANGED_CAPS_PASS',flush=True)
     ro={'sandbox_id':READONLY_VM,'readonly_mount':True,'terminated':True}
     generation='layer-compact-dedup-qualification-20261204-routing-fixed-once'
     sha='a'*64;enc='b'*64
@@ -50,5 +89,5 @@ def main():
     modal.Sandbox.from_id.side_effect=lambda vm:NS(object_id=vm,poll=lambda:None)
     reject(lambda:p.verify_runtime_bindings(modal,vol,ro,wr,read))
     reject(p.require_runtime_qualification)
-    print('PREPARATION_CURRENT_RUNTIME_BINDINGS_PASS; AGGREGATE_TRANSFER_LOCK_PRESERVED',flush=True)
+    print('PREPARATION_CURRENT_RUNTIME_BINDINGS_PASS; PRODUCTION_LAUNCH_LOCK_PRESERVED',flush=True)
 if __name__=='__main__':main()
