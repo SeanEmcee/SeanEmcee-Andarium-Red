@@ -264,6 +264,9 @@ def main(args):
         print('COMPACT_PUSH_ROUTE='+result,flush=True)
         with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as out:
             out.write('route='+result+'\n')
+    elif args==['--activation-review']:
+        from modal_compact_activation_review import review
+        review(root, require_runtime_qualification)
     elif args==['--once']:
         # Fail before provider import or authorization claim.
         require_runtime_qualification()
