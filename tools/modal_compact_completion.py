@@ -13,7 +13,7 @@ from time import monotonic
 from modal_changed_layer import remaining
 from modal_checkpoint_transport import prefix, SHA
 from modal_dependency_ingress import encode, owner_gate
-from modal_compact_layer import verify, validate
+from modal_compact_layer import verify, validate, format_for_generation
 from modal_compact_topology import CompactCapacity
 from modal_isolated_prepare import verify_recovery_receipts, KERNEL_SHA
 from modal_existing_input_evidence import SNAPSHOT
@@ -57,7 +57,7 @@ def attempt_receipt(source,generation,logical,plan,duration,estimate):
     return encode({'source':source,'snapshot':SNAPSHOT,'root':ROOT_IMAGE,
         'timeout':duration,'max_credit_usd':'3','layer_bytes':logical,
         'generation':generation,'compute_ceiling_usd':str(estimate),
-        'format':FORMAT,'encoded_cap':plan.encoded_cap})
+        'format':format_for_generation(generation),'encoded_cap':plan.encoded_cap})
 
 
 class BoundedReader:
@@ -104,7 +104,7 @@ def complete(*,source,generation,ident,seal,logical,encoded_count,plan,evidence,
     root=control(generation)
     attempt=attempt_receipt(source,generation,logical,plan,duration,estimate)
     result=encode({'generation':generation,'identity':ident,'manifest_sha256':seal,
-        'verified_bytes':logical,'source_restore_verified':False,'format':FORMAT,
+        'verified_bytes':logical,'source_restore_verified':False,'format':format_for_generation(generation),
         'encoded_cap':plan.encoded_cap,'encoded_bytes':encoded_count})
     if len(attempt)>4096 or len(result)>8192:
         raise ValueError('compact control receipt exceeds bounds')

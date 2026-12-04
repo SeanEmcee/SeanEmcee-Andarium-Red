@@ -6,6 +6,7 @@ incompressible inputs fail closed. A caller must independently qualify the
 provider scope, billing classification, aggregate storage and transfer caps.
 """
 import hashlib
+from collections import deque
 import io
 import os
 from pathlib import Path
@@ -20,6 +21,21 @@ from modal_checkpoint_transaction import DeadlineStore, ChunkReader
 
 BLOCK=1024**2
 MAGIC=b'ANDLAYER-C1\x00'
+DEDUP_MAGIC=b'ANDLAYER-C2\x00'
+WINDOW=64
+
+
+def format_for_generation(generation):
+    prefix(generation)
+    return 'ANDLAYER-C2' if generation.startswith('layer-compact-dedup-') else 'ANDLAYER-C1'
+
+
+def magic_for(codec):
+    if codec=='ANDLAYER-C1':return MAGIC
+    if codec=='ANDLAYER-C2':return DEDUP_MAGIC
+    raise ValueError('unknown compact format')
+
+
 ZERO=b'\0'*BLOCK
 
 
@@ -32,7 +48,7 @@ def validate(generation,ident,size,cap):
         raise ValueError('explicit smaller encoded payload bound required')
 
 
-def encode_image(image,size,expected,sink,cap,deadline):
+def encode_image(image,size,expected,sink,cap,deadline,*,codec='ANDLAYER-C1'):
     image_check(image,size)
     total=0
     digest=hashlib.sha256()
@@ -44,7 +60,8 @@ def encode_image(image,size,expected,sink,cap,deadline):
         if sink.write(data)!=len(data):
             raise OSError('short compact image write')
         total+=len(data)
-    emit(MAGIC+struct.pack('>Q',size))
+    emit(magic_for(codec)+struct.pack('>Q',size))
+    history=deque(maxlen=WINDOW)
     with image.open('rb') as f:
         before=os.fstat(f.fileno())
         for _ in range(size//BLOCK):
@@ -53,12 +70,25 @@ def encode_image(image,size,expected,sink,cap,deadline):
             if len(raw)!=BLOCK:
                 raise ValueError('short source image')
             digest.update(raw)
-            encoded=b'' if raw==ZERO else zlib.compress(raw,6)
-            # A high entropy block is stored verbatim, not expanded.
-            if len(encoded)>=BLOCK:
-                encoded=raw
-            emit(struct.pack('>I',len(encoded)))
-            emit(encoded)
+            fingerprint=hashlib.sha256(raw).digest() if codec=='ANDLAYER-C2' else None
+            distance=0
+            if fingerprint is not None and raw!=ZERO:
+                # Exact equality, not just a hash match. Bounded history;
+                # no cross-generation references or external donor reads.
+                for i,(prior_hash,prior) in enumerate(reversed(history),1):
+                    if fingerprint==prior_hash and raw==prior:
+                        distance=i
+                        break
+            if distance:
+                emit(struct.pack('>I',BLOCK+distance))
+            else:
+                encoded=b'' if raw==ZERO else zlib.compress(raw,6)
+                if len(encoded)>=BLOCK:
+                    encoded=raw
+                emit(struct.pack('>I',len(encoded)))
+                emit(encoded)
+            if fingerprint is not None:
+                history.append((fingerprint,raw))
         after=os.fstat(f.fileno())
         if f.read(1) or (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):
             raise ValueError('source image changed during encoding')
@@ -68,7 +98,7 @@ def encode_image(image,size,expected,sink,cap,deadline):
     return total
 
 
-def decode_image(source,size,expected,cap,deadline,sink=None):
+def decode_image(source,size,expected,cap,deadline,sink=None,*,codec='ANDLAYER-C1'):
     total=0
     digest=hashlib.sha256()
     def take(n):
@@ -81,13 +111,18 @@ def decode_image(source,size,expected,cap,deadline,sink=None):
             raise ValueError('truncated compact stream')
         total+=n
         return data
-    if take(len(MAGIC))!=MAGIC or struct.unpack('>Q',take(8))[0]!=size:
+    magic=magic_for(codec)
+    history=deque(maxlen=WINDOW)
+    if take(len(magic))!=magic or struct.unpack('>Q',take(8))[0]!=size:
         raise ValueError('compact header mismatch')
     for _ in range(size//BLOCK):
         length=struct.unpack('>I',take(4))[0]
         if length>BLOCK:
-            raise ValueError('oversized compact frame')
-        if length==0:
+            distance=length-BLOCK
+            if codec!='ANDLAYER-C2' or not 1<=distance<=len(history):
+                raise ValueError('invalid compact back-reference')
+            raw=history[-distance]
+        elif length==0:
             raw=ZERO
         elif length==BLOCK:
             raw=take(length)
@@ -96,6 +131,7 @@ def decode_image(source,size,expected,cap,deadline,sink=None):
             raw=obj.decompress(take(length),BLOCK+1)
             if len(raw)!=BLOCK or not obj.eof or obj.unused_data or obj.unconsumed_tail:
                 raise ValueError('invalid bounded compressed frame')
+        if codec=='ANDLAYER-C2':history.append(raw)
         digest.update(raw)
         if sink is not None and sink.write(raw)!=BLOCK:
             raise OSError('short reconstructed image write')
@@ -118,7 +154,8 @@ def capture(store,generation,ident,image,size,cap,reserved,deadline,*,scratch):
         raise ValueError('compact local scratch capacity missing')
     # Complete bounded encoding and seal verification before any store write.
     with tempfile.TemporaryFile(dir=scratch) as encoded:
-        count=encode_image(image,size,ident['prepared_source_sha256'],encoded,cap,deadline)
+        count=encode_image(image,size,ident['prepared_source_sha256'],encoded,cap,deadline,
+                           codec=format_for_generation(generation))
         encoded.flush()
         encoded.seek(0)
         seal=publish(DeadlineStore(store,deadline),generation,ident,encoded,cap,reserved)
@@ -131,7 +168,8 @@ def verify(store,generation,ident,seal,size,cap,deadline,*,sink=None):
     validate(generation,ident,size,cap)
     chunks=verified_chunks(DeadlineStore(store,deadline),generation,ident,seal,cap)
     with io.BufferedReader(ChunkReader(chunks)) as reader:
-        return decode_image(reader,size,ident['prepared_source_sha256'],cap,deadline,sink)
+        return decode_image(reader,size,ident['prepared_source_sha256'],cap,deadline,sink,
+                            codec=format_for_generation(generation))
 
 
 def recover(store,generation,ident,seal,image,size,cap,deadline,*,expected_count=None):

@@ -1,0 +1,29 @@
+name: Andarium Red - compact exact repeated block elimination
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-dedup.yml','tools/test_modal_compact_dedup.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify protected source and exact compact deduplication
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 3f79f9430297080198e69506f798d1cf09c9ee9f HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_once.py tools/modal_prepare_guest.py tools/modal_compact_guest.py tools/modal_compact_topology.py tools/modal_compact_runtime.py tools/modal_checkpoint_transport.py tools/modal_authenticated_recovery.py tools/modal_source_prep_admission_evidence.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          test ! -e docs/modal-compact-next-authorization.json
+          python3 -m py_compile tools/modal_compact_layer.py tools/modal_compact_completion.py tools/modal_isolated_prepare.py tools/modal_compact_provider.py tools/modal_compact_execution.py tools/test_modal_compact_dedup.py
+          timeout 110s python3 -B tools/test_modal_compact_dedup.py

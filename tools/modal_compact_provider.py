@@ -33,7 +33,7 @@ from modal_qualification_admission import ROOT_IMAGE
 import hashlib
 
 APPROVAL='docs/modal-compact-next-authorization.json'
-GEN='layer-compact-20261204-preparation-once'
+GEN='layer-compact-dedup-20261204-preparation-once'
 SHA=re.compile(r'[0-9a-f]{40}')
 
 def reviewed_approval(root,env):

@@ -302,9 +302,9 @@ def verify_recovery_receipts(generation,ident,seal,size,evidence,*,compact_cap=N
     extra={}
     result_extra={}
     if generation.startswith('layer-compact-'):
-        from modal_compact_layer import validate
+        from modal_compact_layer import validate, format_for_generation
         validate(generation,ident,size,compact_cap)
-        extra={'format':'ANDLAYER-C1','encoded_cap':compact_cap}
+        extra={'format':format_for_generation(generation),'encoded_cap':compact_cap}
         count=result.get('encoded_bytes')
         if (type(count) is not int or not 0<count<=compact_cap or
             type(attempt.get('encoded_cap')) is not int or
