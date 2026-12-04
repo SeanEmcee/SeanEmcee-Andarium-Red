@@ -22,7 +22,7 @@ from modal_changed_layer import remaining, GIB
 from modal_dependency_ingress import owner_gate
 from modal_qualification_admission import check_event, rates_per_second
 from modal_vm_qualification import inspect_provider, VOLUME
-from modal_prepare_once import (bill, check_reservation, reconcile_attempt,
+from modal_prepare_once import (bill, check_reservation,
     verify_idle, put_once, absent, authorized_duration)
 from modal_next_preparation_admission import verify_prior_attempts
 from modal_existing_input_evidence import SNAPSHOT, MANIFEST, CAP, pins, read_bounded
@@ -133,6 +133,38 @@ def compute_reserve(rates):
     return estimate
 
 
+# Preserve the original USD7 exposure and three separately consumed
+# USD1 runtime qualifications. The routing-only failure allocated nothing.
+# Keep the entire new USD3 allowance reserved rather than crediting elapsed
+# time or assuming the zero observed deltas are settled invoices.
+PRIOR_COMPACT_EXPOSURE=Decimal('10')
+COMPACT_ATTEMPT_CREDIT=Decimal('3')
+
+
+def check_compact_reservation(workspace,initial,reserved):
+    current=check_reservation(workspace,initial,reserved)
+    if max(current,Decimal('1.61507752'))+PRIOR_COMPACT_EXPOSURE+COMPACT_ATTEMPT_CREDIT>Decimal('30'):
+        raise ValueError('compact monthly exposure including consumed qualifications exceeds cap')
+    return current
+
+
+def reconcile_compact(modal,workspace,initial,reserved):
+    """Recheck the same stronger reserve even when runtime inventory fails."""
+    try:
+        try:
+            verify_idle()
+            if list(modal.Sandbox.list()):
+                raise ValueError('active or ambiguous sandbox inventory at reconciliation')
+        finally:
+            current=check_compact_reservation(workspace,initial,reserved)
+            print('FINAL_AUTHENTICATED_METER_OBSERVED_USD='+str(current)+
+                  ' BILLED_USD=0 ATTEMPT_OBSERVED_DELTA_USD='+str(current-initial),flush=True)
+    except BaseException:
+        print('FINAL_RECONCILIATION_UNVERIFIED_OR_REJECTED; NO_RETRY_OR_RECOVERY',flush=True)
+        raise
+    print('FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE',flush=True)
+
+
 def require_runtime_qualification():
     # Both historical runtime prerequisites are now authenticated in the
     # transaction constructor. Neither proves an aggregate wire-byte quota.
@@ -186,10 +218,10 @@ class CompactTransaction:
         admit(self.plan,self.evidence,self.deadline)
         if compute_reserve(self.workspace.billing.rates())!=self.estimate:
             raise ValueError('authenticated rate drift')
-        check_reservation(self.workspace,self.initial,self.estimate)
+        check_compact_reservation(self.workspace,self.initial,self.estimate)
 
     def reconcile(self):
-        reconcile_attempt(self.modal,self.workspace,self.initial,self.estimate)
+        reconcile_compact(self.modal,self.workspace,self.initial,self.estimate)
 
     def retained_read(self,key,cap):
         remaining(self.deadline)

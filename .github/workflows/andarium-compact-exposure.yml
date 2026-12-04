@@ -1,0 +1,28 @@
+name: Andarium Red - compact monthly exposure regression
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-compact-exposure.yml','tools/test_modal_compact_exposure.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  evidence:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify compact exposure boundary without provider access
+        run: |
+          set -euo pipefail
+          git diff --exit-code 55fe882618511fe1825753ae14a1a50bb71a89e8 HEAD -- scripts tests integrate_andarium.py tools/modal_prepare_once.py tools/modal_authenticated_recovery.py tools/modal_compact_topology.py tools/modal_compact_layer.py tools/modal_compact_guest.py tools/modal_compact_completion.py tools/modal_compact_execution.py tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py tools/modal_writable_push_route.py .github/workflows/andarium-writable-runtime-retry.yml docs/modal-preparation-owner-evidence.json docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json
+          test ! -e docs/modal-compact-next-authorization.json
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_compact_provider.py tools/test_modal_compact_exposure.py
+          timeout 45s python3 -B tools/test_modal_compact_exposure.py
