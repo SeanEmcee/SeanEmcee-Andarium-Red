@@ -103,7 +103,7 @@ def inspect_manifest():
         raise ValueError('workspace mismatch')
     vol = modal.Volume.from_name('andarium-red-cache', environment_name='main',
                                  create_if_missing=False)
-    pins(read_bounded(vol, MANIFEST, CAP))
+    expected = pins(read_bounded(vol, MANIFEST, CAP))
     receipt = json.loads(read_bounded(vol, 'andarium-snapshot/snapshot_verified.json', 4096))
     if receipt.get('image_id') != SNAPSHOT or receipt.get('manifest_projects_verified_before_snapshot') != 1239:
         raise ValueError('snapshot receipt mismatch')
@@ -121,6 +121,43 @@ def inspect_manifest():
     obj = json.loads(raw, object_pairs_hook=unique)
     if not isinstance(obj, dict):
         raise ValueError('unexpected receipt root')
+
+    # This receipt is not an independent archive seal. The immutable upstream
+    # base manifest, however, independently authenticates each declared pin.
+    if hashlib.sha256(raw).hexdigest() != 'eba324fe97719bb70759fe6b4bb3d78396347739f02b5595838cd206a1856336':
+        raise ValueError('retained metadata changed since authenticated read')
+    if (obj.get('schema') != 1 or obj.get('archive') != 'pack-003.tar.zst' or
+        obj.get('manifest_sha256') != '23b230a34a672b664c6f7e7d1d69b3aa503339acc2330471a4bcf2be3020c6dc' or
+        obj.get('sha256') != '8f1be972bd5085486e807141976b0b005d1bd900616f40ee431961d105b64f53'):
+        raise ValueError('retained receipt identity mismatch')
+    projects = obj.get('projects')
+    if not isinstance(projects, dict) or not 0 < len(projects) <= 1239:
+        raise ValueError('invalid project map')
+    matches, mismatches = 0, 0
+    for path, rev in sorted(projects.items()):
+        if (not isinstance(path,str) or len(path)>256 or
+            not re.fullmatch(r'[A-Za-z0-9_./+-]+',path) or
+            any(p in ('','.','..') for p in path.split('/')) or
+            not isinstance(rev,str) or not re.fullmatch(r'[0-9a-f]{40}',rev)):
+            raise ValueError('invalid project path or commit')
+        match = expected.get(path) == rev
+        # Only reveal verified manifest project paths. Unknown paths are not
+        # trusted or exposed; hash them for deterministic diagnostic identity.
+        print('PACK003_PROJECT_RECONCILIATION='+json.dumps({
+            'path':path if path in expected else None,
+            'path_sha256':hashlib.sha256(path.encode()).hexdigest(),
+            'declared_commit':rev, 'pinned_commit':expected.get(path),
+            'match':match},sort_keys=True),flush=True)
+        if match:
+            matches += 1
+        else:
+            mismatches += 1
+    print('PACK003_PROJECTS_MATCHED='+str(matches),flush=True)
+    print('PACK003_PROJECTS_MISMATCHED='+str(mismatches),flush=True)
+    if mismatches:
+        raise ValueError('pack-003 declared project identities disagree with independent pinned manifest')
+    print('PACK003_DECLARED_PROJECT_IDENTITIES_MATCH_INDEPENDENT_MANIFEST; ARCHIVE_BYTES_NOT_VERIFIED',flush=True)
+
     # Print only schema and recognized integrity, size and project-path fields.
     # Never emit raw arbitrary receipt text, credentials or endpoints.
     def walk(value, path=()):

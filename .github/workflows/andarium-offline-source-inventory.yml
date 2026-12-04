@@ -27,7 +27,7 @@ jobs:
           git diff --exit-code 6513ad14af927841af15c149e05e484c9f11bf4f HEAD -- tools/modal_checkpoint_stage.py tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py
           python3 -m py_compile tools/modal_retained_source_inventory.py
       - run: python -m pip install -q modal==1.6.4
-      - name: Read exact retained pack-003 manifest without downloading archives
+      - name: Reconcile exact retained pack-003 project map against independent pinned manifest
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
