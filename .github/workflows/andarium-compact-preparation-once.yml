@@ -1,0 +1,56 @@
+name: Andarium Red - compact preparation once (locked)
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['docs/modal-compact-next-authorization.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  route:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      route: ${{ steps.classify.outputs.route }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: classify
+        name: Classify exact compact authorization push
+        run: python3 -B tools/modal_compact_launcher.py --route
+  prepare:
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.route == 'prepare' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 33
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The production lock is checked before provider credentials or SDK
+      # installation; this workflow cannot currently allocate.
+      - name: Require separately reviewed production activation
+        run: PYTHONPATH=tools python3 -B -c 'from modal_compact_provider import require_runtime_qualification; require_runtime_qualification()'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install hash-verified reviewed SDK
+        run: |
+          set -euo pipefail
+          python -m pip download --no-deps --only-binary=:all --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          python -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Single compact preparation and bounded independent persistence
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --signal=TERM --kill-after=30s 1830s python3 -B tools/modal_compact_launcher.py --once
