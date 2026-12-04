@@ -14,21 +14,24 @@ findmnt -n -o OPTIONS --target "$donor" | tr ',' '\n' | grep -Fx ro >/dev/null
 [[ "$(stat -c %s "$donor/manifest.txt")" -le 131072 ]]
 [[ "$(sha256sum "$donor/manifest.txt" | cut -d' ' -f1)" == "$seal" ]]
 base="$(dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
-read -r schema expected_base expected_total < "$donor/manifest.txt"
-[[ "$schema" == andarium-host-v1 && "$base" == "$expected_base" && "$expected_total" =~ ^[1-9][0-9]{0,8}$ && "$expected_total" -le 268435456 ]]
-declare -A seen=()
-declare -a packages=()
-total=0
-while read -r digest size name extra; do
-    [[ "$digest" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[1-9][0-9]{0,8}$ && "$name" =~ ^[A-Za-z0-9_.+%~-]+\.deb$ && -z "$extra" ]]
-    [[ -z "${seen[$name]+present}" && "${#packages[@]}" -lt 512 ]]
-    seen["$name"]=1
-    path="$donor/$name"
-    [[ -f "$path" && ! -L "$path" && "$(stat -c %s "$path")" == "$size" ]]
-    total=$((total+size))
-    [[ "$total" -le "$expected_total" && "$(sha256sum "$path" | cut -d' ' -f1)" == "$digest" ]]
-    packages+=("$path")
-done < <(tail -n +2 "$donor/manifest.txt")
+# One manifest stream; the isolated root intentionally lacks /dev/fd.
+{
+    read -r schema expected_base expected_total
+    [[ "$schema" == andarium-host-v1 && "$base" == "$expected_base" && "$expected_total" =~ ^[1-9][0-9]{0,8}$ && "$expected_total" -le 268435456 ]]
+    declare -A seen=()
+    declare -a packages=()
+    total=0
+    while read -r digest size name extra; do
+        [[ "$digest" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[1-9][0-9]{0,8}$ && "$name" =~ ^[A-Za-z0-9_.+%~-]+\.deb$ && -z "$extra" ]]
+        [[ -z "${seen[$name]+present}" && "${#packages[@]}" -lt 512 ]]
+        seen["$name"]=1
+        path="$donor/$name"
+        [[ -f "$path" && ! -L "$path" && "$(stat -c %s "$path")" == "$size" ]]
+        total=$((total+size))
+        [[ "$total" -le "$expected_total" && "$(sha256sum "$path" | cut -d' ' -f1)" == "$digest" ]]
+        packages+=("$path")
+    done
+} < "$donor/manifest.txt"
 [[ "$total" == "$expected_total" && "${#packages[@]}" -gt 0 ]]
 [[ "$(find "$donor" -mindepth 1 -maxdepth 1 -printf '.' | wc -c)" == "$((${#packages[@]}+1))" ]]
 [[ "$(df --output=avail -B1 / | tail -1)" -ge 1073741824 ]]
