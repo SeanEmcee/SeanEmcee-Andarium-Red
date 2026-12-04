@@ -52,9 +52,10 @@ class Guard:
             raise TimeoutError('offline phase deadline reached')
         return left
 
-    def run(self, cwd, *args, cap=MAX_REPORT):
+    def run(self, cwd, *args, cap=MAX_REPORT, input_bytes=None):
         with tempfile.TemporaryFile() as report:
-            subprocess.run(args,cwd=cwd,env=self.env,stdin=subprocess.DEVNULL,
+            subprocess.run(args,cwd=cwd,env=self.env,
+                           **({'stdin':subprocess.DEVNULL} if input_bytes is None else {'input':input_bytes}),
                            stdout=report,check=True,timeout=self.remaining())
             if report.tell()>cap:
                 raise ValueError('offline command report exceeded bound')
@@ -288,6 +289,56 @@ def initialize_control(aosp,kernarium,repo_source,manifest_source,repo_revision,
     print('NO_PROJECT_SYNC_OR_PREPARED_MARKER',flush=True)
 
 
+def required_blobs(guard,aosp,path,revision):
+    """Read the exact pinned tree and identify missing local checkout blobs.
+
+    No fetch or lazy materialization. Gitlinks are not blobs; submodule
+    completeness remains a separate gate. Caller supplies independent pin.
+    """
+    if not HEX40.fullmatch(revision) or not re.fullmatch(r'[A-Za-z0-9_./+-]+',path) or any(p in ('','.','..') for p in path.split('/')):
+        raise ValueError('invalid pinned object inventory scope')
+    control=real_directory(aosp/'.repo')
+    gitdir=control/'projects'/(path+'.git')
+    if not gitdir.is_dir() or not gitdir.resolve(strict=True).is_relative_to(control):
+        raise ValueError('missing or redirected Repo project Git directory')
+    args=('git','--git-dir='+str(gitdir))
+    raw=guard.run(aosp,*args,'ls-tree','-r','-z','--full-tree',revision)
+    oids=set()
+    for record in raw.split(b'\0'):
+        if not record:
+            continue
+        meta,sep,name=record.partition(b'\t')
+        fields=meta.split(b' ')
+        if not sep or not name or len(fields)!=3 or not re.fullmatch(rb'[0-9a-f]{40}',fields[2]):
+            raise ValueError('invalid pinned Git tree listing')
+        if fields[1]==b'blob':
+            oids.add(fields[2].decode())
+        elif fields[1]!=b'commit':
+            raise ValueError('unexpected Git tree object type')
+    if len(oids)>100000:
+        raise ValueError('project blob inventory exceeds bound')
+    if not oids:
+        return {},[]
+    order=sorted(oids)
+    report=guard.run(aosp,*args,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
+                     input_bytes=('\n'.join(order)+'\n').encode())
+    rows=report.decode('ascii').splitlines()
+    if len(rows)!=len(order):
+        raise ValueError('incomplete Git object report')
+    found={}
+    missing=[]
+    for oid,row in zip(order,rows):
+        fields=row.split()
+        if fields==[oid,'missing']:
+            missing.append(oid)
+        elif len(fields)==3 and fields[0]==oid and fields[1]=='blob' and fields[2].isdigit():
+            found[oid]=int(fields[2])
+        else:
+            raise ValueError('unexpected local blob report')
+    print('PINNED_GIT_BLOBS path='+path+' total='+str(len(order))+' missing='+str(len(missing)),flush=True)
+    return found,missing
+
+
 def sync_local(guard,aosp,launcher,paths=()):
     """Use the same actual local-only transport for full and scoped runs."""
     real_directory(aosp)
@@ -321,6 +372,9 @@ def qualify_scoped_sync(aosp,kernarium,repo_revision,repo_tree,path,seconds):
     target=aosp/path
     if target.exists() or target.is_symlink():
         raise ValueError('qualification requires not-yet-checked-out project')
+    _,missing=required_blobs(guard,aosp,path,expected[path])
+    if missing:
+        raise ValueError('pinned checkout objects absent before local-only sync')
     sync_local(guard,aosp,code/'repo',(path,))
     if verify_projects(aosp,{path:expected[path]},timeout=guard.remaining())!=1:
         raise ValueError('actual local sync project not verified')
@@ -380,6 +434,10 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
         if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):
             raise ValueError('dirty source project: '+path)
     print('OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',flush=True)
+    for path,revision in expected.items():
+        _,missing=required_blobs(guard,aosp,path,revision)
+        if missing:
+            raise ValueError('pinned checkout objects absent: '+path)
     sync_local(guard,aosp,launcher)
     if manifest_map(repo('manifest','-r'))!=expected:
         raise ValueError('post-sync pinned manifest differs')

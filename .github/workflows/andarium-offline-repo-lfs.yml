@@ -23,6 +23,14 @@ jobs:
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
           python3 -m py_compile tools/modal_offline_repo.py tools/modal_offline_producer.py
+      - name: Derive directly from actual protected original producer, validate syntax and preserve source
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --no-hardlinks "$PWD" "$RUNNER_TEMP/Red"
+          git -C "$RUNNER_TEMP/Red" checkout --detach 9c8ef6179fc2eac39b206f6afdd2beff350aa999
+          timeout 120s python3 -B tools/modal_offline_producer.py --derive-only --red "$RUNNER_TEMP/Red" --seconds 110 --max-lfs-bytes 1
+          test -z "$(git -C "$RUNNER_TEMP/Red" status --porcelain)"
+          echo ACTUAL_PROTECTED_PRODUCER_OFFLINE_ADAPTER_DERIVATION_PASS
       - name: Acquire actual reviewed Repo code and pinned manifest local Git mirrors
         run: |
           set -euo pipefail
@@ -53,6 +61,31 @@ jobs:
           export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
           timeout 150s python3 -B .repo/repo/repo sync --network-only --no-manifest-update --fail-fast -j1 external/chromium-webview/patches
           test ! -e external/chromium-webview/patches
+      - name: Identify and acquire only exact missing independently pinned project blobs
+        run: |
+          set -euo pipefail
+          timeout 120s python3 -B - "$PWD/tools" "$RUNNER_TEMP/local-control" <<'PY'
+          import os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0,sys.argv[1])
+          from modal_offline_repo import Guard, required_blobs
+          root=Path(sys.argv[2])
+          path='external/chromium-webview/patches'
+          rev='ef69054c74f7d8306446969136c806738169f1e1'
+          expected={"3b95bcbd0b0e467dd99b6bafeb19e2bc15df5c64":10218,"34800c68ce797601381b9b116383383d4680e3d4":821,"40f50e1a574d22847acea9632c8d18781793a0fe":1455,"04ab78bf16fa67712da9ce14f163d8d4626335b2":1190,"581c0bd44ed4ef45337269d3103145c97bac9896":1146,"9db23c0ee92941603add684a0a9831c26947bd17":1380,"7772364b10109513b4bde5f21fb7f2f126064c17":1076,"8f2388e0a43fdd3a434ecad142228f662c98506e":11442,"2a9297ff331c7d05de31acedfaaee4daea12345a":33015,"57f82e1e1bb7a222db0343cc6cebe7131201fd98":108542,"fa3ab6b55e757992e92eee445541f6e7394bac8e":16289,"865d9a270a9265edde2bc5df3d324045a9bee6ca":1610,"04c04afa46d1a91f46a41cc4289a1cf7343cbbb3":1138,"9c166186f47cf32c5e42ac7f620383c93dacdb3c":2557,"0eb8ed9d3180d9fbb7c1313e40f97334f15473ac":2062,"39ffd45ea262aa5b226d4a591cf58e14ab5df5fd":1721,"26ca6b19efe40f19362473d217596156075032b2":1538}
+          guard=Guard(100,1)
+          found,missing=required_blobs(guard,root,path,rev)
+          assert set(found)|set(missing)==set(expected) and all(expected[k]==v for k,v in found.items())
+          print('ACTUAL_MISSING_PINNED_BLOBS='+str(len(missing))+' bytes='+str(sum(expected[x] for x in missing)),flush=True)
+          if missing:
+              env=guard.env.copy()
+              env['GIT_ALLOW_PROTOCOL']='https'
+              gitdir=root/'.repo/projects'/('external/chromium-webview/patches.git')
+              subprocess.run(['git','--git-dir='+str(gitdir),'fetch','--no-tags','--no-write-fetch-head','--stdin','https://github.com/LineageOS/android_external_chromium-webview_patches.git'],input=('\n'.join(missing)+'\n').encode(),env=env,cwd=root,check=True,timeout=guard.remaining())
+          found,missing=required_blobs(guard,root,path,rev)
+          assert not missing and found==expected
+          print('ACTUAL_COMPLETE_PINNED_CHECKOUT_BLOB_SET_PASS bytes='+str(sum(found.values())),flush=True)
+          PY
       - name: Real pinned local-only checkout under network isolation
         run: |
           set -euo pipefail
@@ -64,11 +97,3 @@ jobs:
           from modal_offline_repo import qualify_scoped_sync
           qualify_scoped_sync(Path(sys.argv[2]),Path(sys.argv[3]),'83eb32ef8758d5f89bdc7237b7513e40cadd1409','466b0476f47aa62e4f64e385214cc55e315aa028','external/chromium-webview/patches',110)
           PY
-      - name: Derive directly from actual protected original producer, validate syntax and preserve source
-        run: |
-          set -euo pipefail
-          git clone --no-checkout --no-hardlinks "$PWD" "$RUNNER_TEMP/Red"
-          git -C "$RUNNER_TEMP/Red" checkout --detach 9c8ef6179fc2eac39b206f6afdd2beff350aa999
-          timeout 120s python3 -B tools/modal_offline_producer.py --derive-only --red "$RUNNER_TEMP/Red" --seconds 110 --max-lfs-bytes 1
-          test -z "$(git -C "$RUNNER_TEMP/Red" status --porcelain)"
-          echo ACTUAL_PROTECTED_PRODUCER_OFFLINE_ADAPTER_DERIVATION_PASS
