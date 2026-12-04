@@ -42,7 +42,7 @@ jobs:
           base=debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
           docker pull --platform linux/amd64 "$base"
           mkdir -p "$RUNNER_TEMP/donor/host"
-          docker run --rm --platform linux/amd64 -v "$RUNNER_TEMP/donor/host:/donor" "$base" bash -euc '
+          docker run --rm --platform linux/amd64 --env DONOR_UID="$(id -u)" --env DONOR_GID="$(id -g)" -v "$RUNNER_TEMP/donor/host:/donor" "$base" bash -euc '
             export DEBIAN_FRONTEND=noninteractive
             base_hash="$(dpkg-query -W -f='"'"'${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n'"'"' | LC_ALL=C sort | sha256sum | cut -d" " -f1)"
             source=/etc/apt/sources.list.d/debian.sources
@@ -60,6 +60,9 @@ jobs:
             done
             printf "andarium-host-v1 %s %s\n" "$base_hash" "$total" > /donor/manifest.txt
             LC_ALL=C sort /tmp/manifest.body >> /donor/manifest.txt
+            # Acquisition container runs as root; publish runner-owned input
+            # files before returning control to the unprivileged verifier.
+            chown -R "$DONOR_UID:$DONOR_GID" /donor
             echo "HOST_INPUT_BUNDLE_BYTES=$total"
             echo "HOST_INPUT_INDEPENDENT_SEAL=$(sha256sum /donor/manifest.txt | cut -d" " -f1)"
           '
@@ -92,6 +95,8 @@ jobs:
           set -euo pipefail
           curl --fail --location --max-time 90 --max-filesize 134217728 -o "$RUNNER_TEMP/donor/kernel.tar.gz" https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/releases/download/andarium-kernel-abi29-ca1-20261119/andarium-kernel-abi29-ca1-20261119.tar.gz
           echo "69bd28b45746a09c7b52dfd0fcc9ce728a7b20d3cf9817fe78cbd29afa7cd166  $RUNNER_TEMP/donor/kernel.tar.gz" | sha256sum -c -
+          # Files and directories are now owned by the acquisition runner.
+          test -z "$(find "$RUNNER_TEMP/donor" ! -uid "$(id -u)" -print -quit)"
           chmod -R a-w "$RUNNER_TEMP/donor"
       - run: python -m pip install -q modal==1.6.4
       - name: Authenticated scope and billing then exact bounded upload and full remote readback
