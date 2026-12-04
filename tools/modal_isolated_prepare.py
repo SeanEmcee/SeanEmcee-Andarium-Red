@@ -8,6 +8,7 @@ not a provider launcher. No full-tree copy, automatic retries or compilation.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -92,13 +93,29 @@ def child_setup(hostroot,candidate,companions,deps,donor,tools,seconds,lfs,git,*
              '--seconds "$2" --max-lfs-bytes "$3" --max-git-bytes "$4"',
              'andarium',HOST_SEAL,str(max(1,int(remaining(end)))),str(lfs),str(git),
              '--verify-inside' if verify else '--inside']
-    os.execvpe(command[0],command,ENV)
+    # unshare does not create a time namespace. Carry this absolute
+    # monotonic cutoff through the shell's offline host bootstrap.
+    os.execvpe(command[0],command,ENV|{'ANDARIUM_PHASE_DEADLINE':repr(end)})
+
+
+def producer_guard(seconds,lfs):
+    guard=Guard(seconds,lfs)
+    raw=os.environ.get('ANDARIUM_PHASE_DEADLINE')
+    try:
+        deadline=float(raw)
+    except (TypeError,ValueError):
+        raise ValueError('missing original isolated phase deadline') from None
+    if not math.isfinite(deadline):
+        raise ValueError('invalid original isolated phase deadline')
+    guard.deadline=min(guard.deadline,deadline)
+    guard.remaining()
+    return guard
 
 
 def inside(seconds,lfs,git,*,verify=False):
     # The actual host bootstrap must have passed the exact base and package
     # checks in the unchanged shell before this entry is reached.
-    guard=Guard(seconds,lfs)
+    guard=producer_guard(seconds,lfs)
     if os.getpid()!=1:
         raise ValueError('isolated producer must own PID namespace')
     if inspect_mount(DEPS)!=BASELINE:

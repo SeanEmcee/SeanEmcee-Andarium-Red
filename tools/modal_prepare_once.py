@@ -277,9 +277,10 @@ def run(evidence):
     admission(evidence,duration+60)
     bill(w,initial)
     # Marker is written before create; no automatic retry on any failure.
-    put_once(vol,CONTROL+'attempt.json',encode({'source':os.environ['GITHUB_SHA'],
+    attempt_raw=encode({'source':os.environ['GITHUB_SHA'],
              'snapshot':SNAPSHOT,'root':ROOT_IMAGE,'timeout':duration,'max_credit_usd':'3',
-             'layer_bytes':SIZE,'generation':GEN,'compute_ceiling_usd':str(estimate)}),4096)
+             'layer_bytes':SIZE,'generation':GEN,'compute_ceiling_usd':str(estimate)})
+    put_once(vol,CONTROL+'attempt.json',attempt_raw,4096)
     admission(evidence,duration+30)
     print('SINGLE_PREPARATION_ADMISSION_PASS compute_ceiling='+str(estimate)+' provider_timeout='+str(duration),flush=True)
     sb=None
@@ -355,6 +356,17 @@ def run(evidence):
             if total!=SIZE or full.hexdigest()!=ident['prepared_source_sha256']:
                 raise ValueError('independent persistent layer readback mismatch')
             complete_publication(vol,w,initial,ident,seal,total,end)
+            # Pin both independently read-back receipts in the successful
+            # Actions job log. Candidate storage is not the source of trust.
+            result_raw=read_bounded(vol,CONTROL+'result.json',8192)
+            expected=encode({'generation':GEN,'identity':ident,
+                'manifest_sha256':seal,'verified_bytes':total,'source_restore_verified':False})
+            if result_raw!=expected:
+                raise ValueError('completion evidence changed after publication')
+            remaining(end)
+            print('RECOVERY_RECEIPT_PINS='+encode({'source':os.environ['GITHUB_SHA'],
+                'generation':GEN,'attempt_sha256':hashlib.sha256(attempt_raw).hexdigest(),
+                'result_sha256':hashlib.sha256(result_raw).hexdigest()}).decode().strip(),flush=True)
     finally:
         if sb is not None and sb.poll() is None:
             sb.terminate(wait=True)

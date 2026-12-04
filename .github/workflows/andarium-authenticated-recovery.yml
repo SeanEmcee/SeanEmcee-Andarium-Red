@@ -1,0 +1,27 @@
+name: Andarium Red - authenticated recovery and producer deadline regression
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-authenticated-recovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected source and test new evidence and deadline gates
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 7ee72121b1c0af7dfaeadbec854f1a992f2d6a69 HEAD -- docs/modal-preparation-owner-evidence.json .github/workflows/andarium-modal-preparation-once.yml tools/modal_prepare_guest.py tools/modal_changed_layer.py tools/modal_checkpoint_transport.py tools/modal_offline_producer.py tools/test_modal_preparation_completion.py tools/test_modal_preparation_deadlines.py tools/test_modal_layer_recovery_eligibility.py
+          python3 -m py_compile tools/modal_prepare_once.py tools/modal_isolated_prepare.py tools/modal_authenticated_recovery.py tools/test_modal_authenticated_recovery.py
+          timeout 60s python3 -B tools/test_modal_authenticated_recovery.py
