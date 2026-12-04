@@ -22,8 +22,8 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
-          git diff --exit-code 05f9f87afa557e7dabc00a32032fe850269ea003 HEAD -- tools/modal_checkpoint_stage.py tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py tools/modal_retained_prepare.py tools/modal_offline_producer.py
-          python3 -m py_compile tools/modal_changed_layer.py
+          git diff --exit-code 05f9f87afa557e7dabc00a32032fe850269ea003 HEAD -- tools/modal_checkpoint_stage.py tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py tools/modal_offline_producer.py
+          python3 -m py_compile tools/modal_changed_layer.py tools/modal_retained_prepare.py
       - name: Real Linux kernel changed-layer capture, transport and independent remount
         run: |
           set -euo pipefail

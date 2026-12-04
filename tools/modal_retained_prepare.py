@@ -129,7 +129,7 @@ def inspect_mount(root):
     return base
 
 
-def prepare(root,donor,red,kernarium,kernel,proof,seconds,max_lfs_bytes,max_git_bytes):
+def prepare(root,donor,red,kernarium,kernel,proof,seconds,max_lfs_bytes,max_git_bytes,*,layer=None):
     guard=Guard(seconds,max_lfs_bytes)
     base=inspect_mount(root)
     for path in (donor,red,kernarium,AOSP,kernel.parent,proof.parent):
@@ -158,11 +158,21 @@ def prepare(root,donor,red,kernarium,kernel,proof,seconds,max_lfs_bytes,max_git_
     check_git_root(guard,kernarium,kernarium,PINS['kernarium'])
     if os.statvfs(AOSP).f_flag & os.ST_RDONLY:
         raise ValueError('exclusive candidate mount must be writable')
-    fs=os.statvfs(AOSP)
-    if fs.f_bavail*fs.f_frsize<84*GIB+max_lfs_bytes+max_git_bytes:
-        raise ValueError('insufficient candidate headroom')
     if type(max_git_bytes) is not int or not 0<=max_git_bytes<=GIB:
         raise ValueError('invalid Git import reservation')
+    if layer is None:
+        fs=os.statvfs(AOSP)
+        if fs.f_bavail*fs.f_frsize<84*GIB+max_lfs_bytes+max_git_bytes:
+            raise ValueError('insufficient candidate headroom')
+    else:
+        from modal_changed_layer import validate_preparation_layer
+        lower,image,backing,size=layer
+        companions=real_directory(backing/'companions')
+        if (red,kernarium,kernel,proof)!=(companions/'producer',companions/'Kernarium',
+                                           companions/'kernel',companions/'proof'):
+            raise ValueError('all mutable companion roots must be inside sealed layer')
+        validate_preparation_layer(lower,image,backing,AOSP,size,guard.deadline,
+                                   max_lfs_bytes,max_git_bytes)
     # Do not call this entry point before independent persistence admission.
     # All subprocesses and nested owners share the one absolute time budget.
     here=Path(__file__).resolve(strict=True).parent
@@ -173,6 +183,27 @@ def prepare(root,donor,red,kernarium,kernel,proof,seconds,max_lfs_bytes,max_git_
             int(guard.remaining()),max_lfs_bytes,donor,'retained-worktree',max_git_bytes)
     guard.remaining()
     print('RETAINED_INPUTS_ORIGINAL_SOURCE_PRODUCER_PASS; NO_PERSISTENCE_OR_COMPILE_ADMISSION',flush=True)
+    if layer is not None:
+        # Exact producer has exited successfully. Persist its mutable companion
+        # roots alongside AOSP, including the independently verified kernel.
+        # Record actual host package inventory for later exact recovery comparison.
+        from modal_checkpoint_stage import check_prepared
+        from modal_changed_layer import detach, hash_image
+        check_prepared(AOSP.parent,phase='source-prepared')
+        package_state=guard.run(Path('/'),'dpkg-query','-W',
+                                '-f=${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n')
+        host_seal=hashlib.sha256(b'\n'.join(sorted(package_state.splitlines()))+b'\n').hexdigest()
+        local=companions/'prepared-inputs.json'
+        with local.open('xb') as f:
+            f.write(encode({'schema':1,'pins':PINS,'dependency_seal':SEAL,
+                            'host_package_state_sha256':host_seal,'kernel_archive_sha256':KERNEL_SHA}))
+            f.flush()
+            os.fsync(f.fileno())
+        detach(backing,AOSP,image,size,guard.deadline)
+        seal=hash_image(image,size,guard.deadline)
+        print('PREPARED_CHANGED_LAYER_DETACHED_SHA256='+seal,flush=True)
+        print('PREPARED_CHANGED_LAYER_BYTES='+str(size),flush=True)
+        print('NO_REMOTE_PERSISTENCE_OR_COMPILE_ADMISSION',flush=True)
 
 
 if __name__=='__main__':
@@ -185,6 +216,9 @@ if __name__=='__main__':
     p.add_argument('--seconds',type=int)
     p.add_argument('--max-lfs-bytes',type=int)
     p.add_argument('--max-git-bytes',type=int)
+    for key in ('layer-lower','layer-image','layer-backing'):
+        p.add_argument('--'+key,type=Path)
+    p.add_argument('--layer-bytes',type=int)
     a=p.parse_args()
     if sum(x is not None and x is not False for x in (a.inspect_remote,a.verify_mount,a.prepare))!=1:
         p.error('exactly one operation required')
@@ -193,6 +227,10 @@ if __name__=='__main__':
     elif a.verify_mount:
         inspect_mount(a.verify_mount)
     elif all(x is not None for x in (a.donor,a.red,a.kernarium,a.kernel,a.proof,a.seconds,a.max_lfs_bytes,a.max_git_bytes)):
-        prepare(a.prepare,a.donor,a.red,a.kernarium,a.kernel,a.proof,a.seconds,a.max_lfs_bytes,a.max_git_bytes)
+        parts=(a.layer_lower,a.layer_image,a.layer_backing,a.layer_bytes)
+        if any(v is not None for v in parts) and not all(v is not None for v in parts):
+            p.error('all fixed layer arguments required')
+        prepare(a.prepare,a.donor,a.red,a.kernarium,a.kernel,a.proof,a.seconds,a.max_lfs_bytes,a.max_git_bytes,
+                layer=parts if all(v is not None for v in parts) else None)
     else:
         p.error('explicit absolute candidate and bounded input arguments required')

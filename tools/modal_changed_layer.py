@@ -48,9 +48,34 @@ def size_ok(size):
         raise ValueError('invalid explicit changed-layer byte bound')
 
 
+def mount_record(path):
+    """Read actual kernel mount table, including same-device bind mounts."""
+    target=os.fsencode(path)
+    matches=[]
+    with open('/proc/self/mountinfo','rb') as f:
+        for line in f:
+            left,sep,right=line.rstrip(b'\n').partition(b' - ')
+            if not sep:
+                raise ValueError('invalid mountinfo')
+            fields=left.split(b' ')
+            fs=right.split(b' ')
+            if len(fields)<6 or len(fs)<3:
+                raise ValueError('invalid mountinfo record')
+            decoded=re.sub(rb'\\([0-7]{3})',lambda m:bytes([int(m[1],8)]),fields[4])
+            if decoded==target:
+                matches.append((fields[5],fs[0],fs[1],fs[2]))
+    if len(matches)>1:
+        raise ValueError('stacked mounts at '+str(path))
+    return matches[0] if matches else None
+
+
+def mounted(path):
+    return mount_record(path) is not None
+
+
 def empty(path):
     real_directory(path)
-    if os.path.ismount(path) or any(path.iterdir()):
+    if mounted(path) or any(path.iterdir()):
         raise ValueError('mount target must be an empty unmounted directory')
 
 
@@ -71,7 +96,7 @@ def check_paths(lower,image,backing,merged):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+',image.name):
         raise ValueError('unsafe layer image name')
     nonoverlap(lower,image,backing,merged)
-    if not os.statvfs(lower).f_flag & os.ST_RDONLY:
+    if not mounted(lower) or not os.statvfs(lower).f_flag & os.ST_RDONLY:
         raise ValueError('original snapshot lower must be a read-only mount')
     empty(backing)
     empty(merged)
@@ -112,13 +137,16 @@ def attach(lower,image,backing,merged,size,deadline,*,fresh):
         if fresh:
             (backing/'upper').mkdir(mode=0o700)
             (backing/'work').mkdir(mode=0o700)
-        for path in (backing/'upper',backing/'work'):
+            (backing/'companions').mkdir(mode=0o700)
+        for path in (backing/'upper',backing/'work',backing/'companions'):
             real_directory(path)
-        # Don't use lower-origin inode references or redirect/metacopy
-        # features; the layer must be independently remountable over same base.
-        opts='lowerdir='+str(lower)+',upperdir='+str(backing/'upper')+',workdir='+str(backing/'work')+',index=off,redirect_dir=off,metacopy=off,nodev,nosuid'
+        # Index copied-up lower hardlinks. Require the original lower's
+        # stable filesystem identity on remount; a kernel rejection is a
+        # recovery failure, not permission to disable the index.
+        # Never enable redirect/metacopy or NFS export.
+        opts='lowerdir='+str(lower)+',upperdir='+str(backing/'upper')+',workdir='+str(backing/'work')+',index=on,redirect_dir=off,metacopy=off,nfs_export=off,nodev,nosuid'
         run(deadline,'mount','-t','overlay','overlay','-o',opts,str(merged))
-        if not os.path.ismount(merged):
+        if not mounted(merged):
             raise ValueError('actual overlay mount not present')
     except BaseException:
         # Never force/lazy unmount: an ambiguous mount rejects whole guest.
@@ -126,15 +154,63 @@ def attach(lower,image,backing,merged,size,deadline,*,fresh):
         raise
 
 
+def validate_preparation_layer(lower,image,backing,merged,size,deadline,
+                               max_lfs_bytes,max_git_bytes):
+    """Capacity for source-only preparation, not compilation admission.
+
+    Require the actual mounted fixed image, exact overlay relationships and
+    a separate underlying guest reserve. The ext4 capacity is the hard
+    changed-data bound; preparation that cannot fit is rejected.
+    """
+    image_check(image,size)
+    for p in (lower,backing,merged,backing/'upper',backing/'work',backing/'companions'):
+        real_directory(p)
+    nonoverlap(lower,image,backing,merged)
+    l=mount_record(lower)
+    b=mount_record(backing)
+    m=mount_record(merged)
+    if (l is None or not os.statvfs(lower).f_flag & os.ST_RDONLY or
+        b is None or b[1]!=b'ext4' or not re.fullmatch(rb'/dev/loop[0-9]+',b[2]) or
+        m is None or m[1]!=b'overlay'):
+        raise ValueError('actual bounded layer mount topology differs')
+    backing_file=run(deadline,'losetup','--noheadings','--raw','--output','BACK-FILE',
+                     os.fsdecode(b[2])).decode().strip()
+    if Path(backing_file)!=image:
+        raise ValueError('loop mount is not the exact reserved layer')
+    opts=set(m[3].split(b','))
+    for key,p in ((b'lowerdir',lower),(b'upperdir',backing/'upper'),(b'workdir',backing/'work')):
+        if key+b'='+os.fsencode(p) not in opts:
+            raise ValueError('overlay mount source differs')
+    if not {b'index=on',b'redirect_dir=off',b'metacopy=off'}.issubset(opts):
+        raise ValueError('overlay semantics not verified')
+    if os.statvfs(merged).f_flag & os.ST_RDONLY:
+        raise ValueError('candidate must be writable')
+    if (type(max_lfs_bytes) is not int or max_lfs_bytes<=0 or
+        type(max_git_bytes) is not int or not 0<=max_git_bytes<=GIB):
+        raise ValueError('invalid input reservation')
+    # Worst-case import duplicates LFS payloads into object store and worktree.
+    # Reserve entire allowed auxiliary staging, Git objects and metadata.
+    required=2*max_lfs_bytes+max_git_bytes+GIB+128*MIB
+    f=os.statvfs(backing)
+    g=os.statvfs(image.parent)
+    if f.f_bavail*f.f_frsize<required:
+        raise ValueError('bounded upper filesystem cannot reserve inputs')
+    # Existing 84 GiB non-overlay reserve is retained outside the fixed
+    # preparation layer. It is not an assertion of compile capacity.
+    if g.f_bavail*g.f_frsize<84*GIB:
+        raise ValueError('underlying guest resume reserve missing')
+    print('BOUNDED_SOURCE_LAYER_CAPACITY_PASS bytes='+str(size)+' input_reserve='+str(required),flush=True)
+
+
 def detach(backing,merged,image,size,deadline):
     # The orchestrator must terminate and verify every producer process first.
-    if not os.path.ismount(merged) or not os.path.ismount(backing):
+    if not mounted(merged) or not mounted(backing):
         raise ValueError('expected actual mounted layer absent')
     run(deadline,'sync','-f',str(merged))
     run(deadline,'umount',str(merged))
     run(deadline,'sync','-f',str(backing))
     run(deadline,'umount',str(backing))
-    if os.path.ismount(merged) or os.path.ismount(backing):
+    if mounted(merged) or mounted(backing):
         raise ValueError('layer not quiescent')
     image_check(image,size)
     run(deadline,'e2fsck','-fn',str(image))

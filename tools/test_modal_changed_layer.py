@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from time import monotonic
-from modal_changed_layer import attach, detach, hash_image, capture, recover, run
+from modal_changed_layer import attach, detach, hash_image, capture, recover, run, mounted
 from modal_checkpoint_transport import PINS, ScopedMountStore, MANIFEST_CAP
 
 def main():
@@ -22,6 +22,7 @@ def main():
         original,lower,backing,merged,store=(root/x for x in ('original','lower','backing','merged','store'))
         (original/'keep').write_bytes(b'unchanged original')
         (original/'delete').write_bytes(b'lower-only deleted file')
+        os.link(original/'keep',original/'original-hard')
         (original/'directory').mkdir()
         (original/'directory'/'old').write_bytes(b'lower child')
         run(deadline,'mount','--bind',str(original),str(lower))
@@ -31,6 +32,9 @@ def main():
         try:
             attach(lower,image,backing,merged,size,deadline,fresh=True)
             (merged/'keep').write_bytes(b'modified')
+            assert (merged/'original-hard').read_bytes()==b'modified'
+            assert os.path.samefile(merged/'keep',merged/'original-hard')
+            (backing/'companions'/'input-receipt').write_bytes(b'companion state')
             (merged/'delete').unlink()
             (merged/'directory'/'old').unlink()
             (merged/'directory').rmdir()
@@ -62,6 +66,8 @@ def main():
             assert not (merged/'delete').exists()
             assert not (merged/'directory'/'old').exists()
             assert (merged/'directory'/'new').read_bytes()==b'new child'
+            assert os.path.samefile(merged/'keep',merged/'original-hard')
+            assert (backing/'companions'/'input-receipt').read_bytes()==b'companion state'
             assert os.path.samefile(merged/'keep',merged/'hard')
             assert (merged/'sym').readlink()==Path('keep')
             assert (merged/'keep').stat().st_mode&0o777==0o751
@@ -70,13 +76,15 @@ def main():
             assert (original/'keep').read_bytes()==b'unchanged original'
             assert (original/'delete').is_file()
             assert (original/'directory'/'old').is_file()
-            print('ACTUAL_KERNEL_OVERLAY_CHANGED_LAYER_TRANSPORT_AND_REMOUNT_PASS bytes='+str(size),flush=True)
+            assert (original/'original-hard').read_bytes()==b'unchanged original'
         finally:
             # Test process lives inside private mount namespace. No force or
             # lazy unmount; don't conceal actual failure.
             for target in (merged,backing,lower):
-                if os.path.ismount(target):
+                if mounted(target):
                     subprocess.run(['umount',str(target)],check=True,timeout=10)
+                assert not mounted(target)
+    print('ACTUAL_KERNEL_OVERLAY_CHANGED_LAYER_TRANSPORT_REMOUNT_AND_CLEANUP_PASS bytes='+str(size),flush=True)
 
 if __name__=='__main__':
     main()
