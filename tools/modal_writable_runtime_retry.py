@@ -27,7 +27,8 @@ from modal_compact_layer import recover
 from modal_checkpoint_transport import prefix,ScopedMountStore
 from modal_writable_runtime_retry_probe import GEN,SIZE,CAP,PERSISTENCE_LIMIT,TRANSFER_LIMIT,plan_for,validate_result,fixture_image
 
-APPROVAL='docs/modal-writable-retry-authorization.json'
+from modal_writable_push_route import APPROVAL, route
+CONSUMED_GEN='layer-compact-dedup-qualification-20261204-corrected-once'
 FAILED_VM='sb-01M91CZXKHPFWPHPHGRQSAC26E'
 FAILED_GEN='layer-compact-dedup-qualification-20261204-once'
 WORKFLOW='.github/workflows/andarium-writable-runtime-retry.yml'
@@ -35,7 +36,7 @@ SOURCE='tools/modal_writable_runtime_retry.py'
 GUEST='tools/modal_writable_runtime_retry_probe.py'
 HANDOFF='docs/MODAL_ANDROID17_READINESS_HANDOFF.md'
 TIMEOUT=300
-NAME='andarium-writable-runtime-20261204-corrected-once'
+NAME='andarium-writable-runtime-20261204-routing-fixed-once'
 # No owner evidence or authorization is embedded in this candidate.
 # Only a future authorization-only commit can enable the single-use path.
 EVIDENCE=None
@@ -56,6 +57,8 @@ def load_approval(root,env):
     return doc,raw
 
 def single_use(root,env):
+    if route(root,env)!='qualification':
+        raise ValueError('credential-free push routing did not authorize qualification')
     doc,raw=load_approval(root,env)
     parent=doc['reviewed_source']
     sha=env.get('GITHUB_SHA','')
@@ -210,6 +213,7 @@ def main():
             raise ValueError('previous qualification termination not confirmed')
     # Failed namespace is forensic and must not be reused or removed.
     absent(vol,prefix(FAILED_GEN))
+    absent(vol,prefix(CONSUMED_GEN))
     root=modal.Image.from_id(ROOT_IMAGE)
     if root.object_id!=ROOT_IMAGE:raise ValueError('pinned existing image differs')
     absent(vol,prefix(GEN))
@@ -229,7 +233,7 @@ def selftest():
     from modal_writable_runtime_retry_probe import KERNEL,mount_diagnostic
     from modal_writable_runtime_probe import GEN as ORIGINAL
     from modal_changed_layer import mount_rows
-    assert GEN not in (PRODUCTION,ORIGINAL) and KERNEL!=KERNEL_SHA
+    assert GEN not in (PRODUCTION,ORIGINAL,CONSUMED_GEN) and KERNEL!=KERNEL_SHA
     plan=plan_for(146*GIB,0)
     assert plan.remote_bytes==12*MIB+12288 and plan.transfer_reserve==80*MIB+49152
     for s,e in ((150*GIB,0),(0,GIB)):

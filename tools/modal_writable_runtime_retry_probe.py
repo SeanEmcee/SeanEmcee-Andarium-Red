@@ -11,7 +11,7 @@ from modal_compact_guest import setup_views, layout, command
 from modal_compact_layer import publish_scoped
 from modal_compact_runtime import VOLUME_MOUNT
 
-GEN='layer-compact-dedup-qualification-20261204-corrected-once'
+GEN='layer-compact-dedup-qualification-20261204-routing-fixed-once'
 SIZE=64*MIB
 CAP=4*MIB
 PERSISTENCE_LIMIT=16*MIB

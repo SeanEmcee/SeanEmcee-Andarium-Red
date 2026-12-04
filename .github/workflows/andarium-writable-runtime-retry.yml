@@ -2,7 +2,7 @@ name: Andarium Red - distinct writable retry admission
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['.github/workflows/andarium-writable-runtime-retry.yml','docs/modal-writable-retry-authorization.json','tools/modal_writable_runtime_retry.py','tools/modal_writable_runtime_retry_probe.py']
+    paths: ['.github/workflows/andarium-writable-runtime-retry.yml','docs/modal-writable-corrected-authorization.json','tools/modal_writable_runtime_retry.py','tools/modal_writable_runtime_retry_probe.py','tools/modal_writable_push_route.py','tools/test_modal_writable_push_route.py']
 permissions:
   contents: read
   actions: read
@@ -10,8 +10,23 @@ concurrency:
   group: andarium-modal-build-readiness
   cancel-in-progress: false
 jobs:
+  route:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      route: ${{ steps.classify.outputs.route }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Classify actual push from Git commit metadata
+        id: classify
+        run: python3 -B tools/modal_writable_push_route.py
   review:
-    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1 && !contains(github.event.head_commit.added, 'docs/modal-writable-retry-authorization.json')
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.route == 'review'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -23,13 +38,16 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code 3bb3d2d404b70cd97d7faed2b54d428ba22b1b87 HEAD -- scripts tests integrate_andarium.py tools/modal_prepare_once.py tools/modal_writable_runtime_qualification.py tools/modal_writable_runtime_probe.py tools/modal_readonly_runtime_qualification.py tools/modal_readonly_runtime_probe.py tools/modal_compact_provider.py tools/modal_compact_topology.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_authenticated_recovery.py .github/workflows/andarium-writable-runtime-qualification.yml .github/workflows/andarium-readonly-runtime-qualification.yml .github/workflows/andarium-modal-preparation-once.yml docs/modal-preparation-owner-evidence.json
-          test ! -e docs/modal-writable-retry-authorization.json
+          git diff --exit-code 473127d5b2e5629d7168a9d96a1cf672ecd92e95 HEAD -- docs/modal-writable-retry-authorization.json
+          test ! -e docs/modal-writable-corrected-authorization.json
           test ! -e docs/modal-preparation-next-authorization.json
           test ! -e docs/modal-compact-next-authorization.json
-          python3 -m py_compile tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py
+          python3 -m py_compile tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py tools/modal_writable_push_route.py tools/test_modal_writable_push_route.py
+          timeout 45s python3 -B tools/test_modal_writable_push_route.py
           timeout 60s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/modal_writable_runtime_retry.py" --selftest
   qualification:
-    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1 && contains(github.event.head_commit.added, 'docs/modal-writable-retry-authorization.json')
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.route == 'qualification'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,7 +72,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -f docs/modal-writable-retry-authorization.json
+          test -f docs/modal-writable-corrected-authorization.json
+          git diff --exit-code 473127d5b2e5629d7168a9d96a1cf672ecd92e95 HEAD -- docs/modal-writable-retry-authorization.json
           test ! -e docs/modal-preparation-next-authorization.json
           test ! -e docs/modal-compact-next-authorization.json
           timeout 420s python3 -B tools/modal_writable_runtime_retry.py --once
