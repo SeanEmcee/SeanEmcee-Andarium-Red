@@ -270,7 +270,8 @@ def main(args):
     elif args==['--once']:
         # Fail before provider import or authorization claim.
         require_runtime_qualification()
-        dispatch(root,os.environ)
+        from modal_compact_conditional_admission import conditional_admission
+        conditional_admission(root,os.environ)
         import modal
         # SIGTERM from the outer timeout must enter the same failure cleanup.
         import signal

@@ -1,0 +1,28 @@
+name: Andarium Red - conditional admission source review
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['tools/modal_compact_conditional_admission.py','tools/test_modal_compact_conditional_admission.py','.github/workflows/andarium-compact-conditional-admission-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-compact-conditional-source-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test conditional admission and authenticate prior review evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 60s python3 -B tools/test_modal_compact_conditional_admission.py
+          timeout 120s python3 -B tools/modal_compact_conditional_admission.py --historical

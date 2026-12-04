@@ -1,0 +1,116 @@
+"""Local Git fixtures and inert GitHub evidence. No provider SDK or credentials."""
+from datetime import datetime,timedelta,timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from unittest.mock import patch
+
+import modal_compact_conditional_admission as a
+import modal_compact_launcher as l
+from modal_compact_completion import EGRESS_METRIC
+from modal_compact_topology import CompactCapacity,GIB
+from modal_compact_activation_review import ROOT,REPO,BRANCH
+
+def reject(fn):
+    try:fn()
+    except (ValueError,KeyError,TypeError,subprocess.CalledProcessError,TimeoutError):return
+    raise AssertionError('unsafe conditional admission accepted')
+
+def evidence(specs,*,bad=None):
+    result={}
+    for rid,jid,source,wf,step,markers in specs:
+        run={'id':rid,'head_sha':source,'head_branch':BRANCH,'event':'push','run_attempt':1,
+             'status':'completed','conclusion':'success','path':'.github/workflows/'+wf,
+             'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}
+        if bad==rid:run['conclusion']='failure'
+        job={'id':jid,'run_id':rid,'head_sha':source,'run_attempt':1,'name':'review',
+             'status':'completed','conclusion':'success','steps':[{'name':step,'number':3,
+             'status':'completed','conclusion':'success','started_at':'2026-12-04T21:00:00Z',
+             'completed_at':'2026-12-04T21:00:10Z'}]}
+        result[ROOT+'runs/'+str(rid)]=json.dumps(run).encode()
+        result[ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100']=json.dumps({'total_count':1,'jobs':[job]}).encode()
+        result[ROOT+'jobs/'+str(jid)+'/logs']='\n'.join('2026-12-04T21:00:0%d.123Z %s'%(i+1,m) for i,m in enumerate(markers)).encode()
+    return lambda path,cap,deadline:result[path]
+
+def main():
+    root=Path(__file__).resolve().parent.parent
+    candidate=l.git(root,'rev-parse','HEAD').decode().strip()
+    a.candidate(root,candidate)
+    reject(lambda:l.main(['--once']))
+    reject(lambda:a.conditional_admission(root,os.environ))
+    with tempfile.TemporaryDirectory(prefix='andarium-admission-fixture-') as td:
+        p=Path(td);repo=p/'repo'
+        subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(root),str(repo)],check=True,timeout=20)
+        l.git(repo,'config','user.email','fixture@example.invalid')
+        l.git(repo,'config','user.name','Local fixture')
+        def checkout(ref):l.git(repo,'checkout','--quiet','--detach',ref)
+        def commit(path,obj):
+            (repo/path).write_text(json.dumps(obj))
+            l.git(repo,'add','--',path)
+            l.git(repo,'commit','--quiet','-m','Local only synthetic fixture')
+            return l.git(repo,'rev-parse','HEAD').decode().strip()
+        def dash():
+            return {'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
+                    'storage_upper_bytes':146*GIB,'egress_upper_bytes':0,
+                    'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
+                    'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+        d={'schema':1,'reviewed_candidate':candidate,'review_run_id':1111,'review_job_id':2222,
+           'production_activation_approved':True,'exclusive_workspace':True,'egress_metric':EGRESS_METRIC}
+        spec=(1111,2222,candidate,a.WORKFLOW,a.STEP,a.MARKERS)
+        specs=(*a.PRIOR,spec)
+        checkout(candidate)
+        parent=commit(a.DECISION,d)
+        plan=CompactCapacity(224*1024**2,146*GIB,0,0,0)
+        def approval(parent,dashboard=None):
+            return {'schema':1,'reviewed_source':parent,'generation':l.GEN,'volume_id':l.REVIEWED_VOLUME_ID,
+                'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0,
+                'capacity':vars(plan),'dashboard':dashboard if dashboard is not None else dash()}
+        ep=p/'event.json'
+        def setup(parent,doc,*,actor=a.OWNER,sender=a.OWNER):
+            checkout(parent)
+            current=commit(l.APPROVAL,doc)
+            ep.write_text(json.dumps({'before':parent,'after':current,'ref':'refs/heads/'+l.BRANCH,
+                    'forced':False,'deleted':False,'created':False,'sender':{'login':sender}}))
+            env=os.environ.copy()|{'GITHUB_SHA':current,'GITHUB_EVENT_PATH':str(ep),'GITHUB_RUN_ID':'123456',
+                    'GITHUB_ACTOR':actor,'GITHUB_TRIGGERING_ACTOR':actor}
+            row={'id':123456,'run_attempt':1,'head_sha':current,'head_branch':l.BRANCH,'event':'push',
+                 'path':l.WORKFLOW,'status':'in_progress','repository':{'full_name':l.REPO},
+                 'head_repository':{'full_name':l.REPO},'actor':{'login':a.OWNER},'triggering_actor':{'login':a.OWNER}}
+            ref={'ref':'refs/heads/'+l.BRANCH,'object':{'sha':current,'type':'commit'}}
+            def fetch(path):
+                return {'total_count':1,'workflow_runs':[row]} if '/actions/' in path else ref
+            return current,env,fetch,row,ref
+        current,env,fetch,row,ref=setup(parent,approval(parent))
+        def check(env=env,fetch=fetch,ev=None):
+            return a.conditional_admission(repo,env,fetch=fetch,fetch_evidence=evidence(specs) if ev is None else ev)
+        proof=check()
+        assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
+        for rid in (47432982673,47432981385,1111):
+            reject(lambda:check(ev=evidence(specs,bad=rid)))
+        reject(lambda:check(env=env|{'GITHUB_ACTOR':'other'}))
+        reject(lambda:check(env=env|{'GITHUB_TRIGGERING_ACTOR':'other'}))
+        reject(lambda:check(fetch=lambda path:{'total_count':1,'workflow_runs':[row|{'actor':{'login':'other'}}]} if '/actions/' in path else ref))
+        reject(lambda:check(fetch=lambda path:fetch(path) if '/actions/' in path else ref|{'object':{'sha':parent,'type':'commit'}}))
+        (repo/'untracked-fixture').write_text('unexpected')
+        reject(check)
+        (repo/'untracked-fixture').unlink()
+        current2,env2,fetch2,*_=setup(candidate,approval(candidate))
+        reject(lambda:check(env=env2,fetch=fetch2))
+        for change in ({'exclusive_workspace':False},{'production_activation_approved':False},
+                       {'reviewed_candidate':'0'*40},{'egress_metric':'unreviewed'}):
+            checkout(candidate)
+            wrong=commit(a.DECISION,d|change)
+            _,e,f,*_=setup(wrong,approval(wrong))
+            reject(lambda:check(env=e,fetch=f))
+        stale=dash()|{'observed_utc':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()}
+        _,e,f,*_=setup(parent,approval(parent,stale))
+        reject(lambda:check(env=e,fetch=f))
+        over=approval(parent)
+        over['capacity']=dict(over['capacity'])|{'outstanding_egress':GIB}
+        _,e,f,*_=setup(parent,over)
+        reject(lambda:check(env=e,fetch=f))
+    print(a.MARKERS[0],flush=True)
+
+if __name__=='__main__':main()
