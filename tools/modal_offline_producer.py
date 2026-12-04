@@ -1,0 +1,205 @@
+"""Source-owned offline adapter for the exact protected Red producer.
+
+Derive directly from the reviewed editable source, never a previous derivative.
+Only the network transport is replaced. Run the original kernel checks,
+overlay, AOSP patch application, original final verifiers and source marker.
+No provider API, allocation, full copy, compile or automatic activation.
+The caller must establish an exclusive disposable candidate, verified local
+inputs, actual provider network block, storage reservation and hard timeout.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+from time import monotonic
+
+from modal_offline_repo import Guard, check_git_root, real_directory, offline_sync
+from modal_auxiliary_pack import deliver
+
+RED='9c8ef6179fc2eac39b206f6afdd2beff350aa999'
+PRODUCER_BLOB='a32e36e1f7cc2a4757c73412c15ea391231c97bc'
+REL='scripts/build_red_android17_proof.sh'
+REPO='83eb32ef8758d5f89bdc7237b7513e40cadd1409'
+REPO_TREE='466b0476f47aa62e4f64e385214cc55e315aa028'
+AOSP=Path('/work/aosp17')
+KERNARIUM='fbe12ee72d195f0241c4fc24090a98b259026604'
+
+def once(text,anchor):
+    if text.count(anchor)!=1:
+        raise ValueError('original producer anchor drift: '+anchor[:80])
+    return text.index(anchor)
+
+
+def derive(red, helper):
+    """Return one reviewed transport derivative of pristine pinned source."""
+    guard=Guard(120,1)
+    real_directory(red)
+    # Verify only tracked state and original blob before generation. The
+    # caller also checks full clean source before running any derivative.
+    check_git_root(guard,red,red,RED)
+    original=red/REL
+    if original.is_symlink() or not original.is_file():
+        raise ValueError('missing original editable producer')
+    raw=guard.git(red,'cat-file','blob','HEAD:'+REL)
+    blob=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+    if blob!=PRODUCER_BLOB or original.read_bytes()!=raw:
+        raise ValueError('original producer blob drift')
+    script=raw.decode('utf-8')
+    # Preserve original kernel and tool checks before preparing any input.
+    checkpoint_anchor='# A split build must use the same reviewed source and variant in both phases.'
+    at=once(script,checkpoint_anchor)
+    helper_arg=shlex.quote(str(helper))
+    gate=(
+        '# Offline readiness transport: original kernel checks already passed.\n'
+        'if (( ! source_checkpoint_only || use_prepared_source || ! diagnostic )) || [[ "$number" != 1001 ]]; then\n'
+        '  echo "ERROR: offline adapter permits only reviewed source-only userdebug build 1001" >&2; exit 1\n'
+        'fi\n'
+        'python3 -B '+helper_arg+' --prepare-inputs --aosp "$aosp" --kernarium "$kernarium" '
+        '--seconds "$ANDARIUM_OFFLINE_INPUT_SECONDS" --max-lfs-bytes "$ANDARIUM_OFFLINE_LFS_BYTES" '
+        '--aux-archive "$ANDARIUM_OFFLINE_AUX_ARCHIVE" --aux-seal "$ANDARIUM_OFFLINE_AUX_SEAL" '
+        '--aux-bytes "$ANDARIUM_OFFLINE_AUX_BYTES"\n\n')
+    script=script[:at]+gate+script[at:]
+    # The transport helper has executed real local synchronization, LFS and
+    # original preflight before the overlay. Preserve the post-overlay
+    # original preflight too, because the overlay changes vendor metadata.
+    # Replace only original network init/cache/derived-sync region.
+    start=once(script,"# The vendor's preparer requires an initialized Repo workspace; initialize")
+    end=once(script,'  android/lineage-24/build/apply-aosp-patches.sh --aosp-source "$aosp"')
+    if end<=start:
+        raise ValueError('original transport anchor ordering drift')
+    script=script[:start]+(
+        '# Offline input delivery and local-only sync already completed above.\n'
+        '# Never initialize or fetch from the network after the overlay.\n'
+        'cd "$kernarium"\n'
+        'if (( ! use_prepared_source )); then\n'
+        '  android/lineage-24/build/preflight.sh --aosp-source "$aosp" --source-only\n'
+    )+script[end:]
+    # Fail closed even if someone changes arguments or future flow: omit
+    # compiler branch entirely, retaining exact original source-only exit.
+    boundary=once(script,'\nvariant=user\n')
+    script=script[:boundary]+'\necho "ERROR: offline source producer reached compilation boundary" >&2\nexit 1\n'
+    # The removed optional cache path had its own duplicate accessibility
+    # verification. Require exact unmodified final verifier/marker block,
+    # rather than comparing its count against that obsolete online cache.
+    pristine=raw.decode('utf-8')
+    final_anchor='  android/lineage-24/build/apply-aosp-patches.sh --aosp-source "$aosp"'
+    final_block=pristine[once(pristine,final_anchor):once(pristine,'\nvariant=user\n')]
+    if script.count(final_block)!=1:
+        raise ValueError('original patch, verifier or checkpoint block changed')
+    for token in ('verify-kernel-artifact.py','integrate_andarium.py'):
+        if script.count(token)!=pristine.split('\nvariant=user\n',1)[0].count(token):
+            raise ValueError('original input or overlay checks changed: '+token)
+    if 'repo init -u' in script or 'create_verified_repo_sync_driver.py' in script:
+        raise ValueError('online transport remains in derivative')
+    return script
+
+
+def prepare_inputs(aosp,kernarium,archive,seal,size,seconds,max_lfs_bytes):
+    if aosp!=AOSP:
+        raise ValueError('candidate must retain the reviewed absolute source path')
+    guard=Guard(seconds,max_lfs_bytes)
+    real_directory(aosp)
+    real_directory(kernarium)
+    check_git_root(guard,kernarium,kernarium,KERNARIUM)
+    # New dependencies are installed only into the exclusive disposable tree.
+    # Refuse partial or existing auxiliary checkouts; verify existing complete
+    # inputs separately, rather than overwrite them or fetch replacements.
+    roots=[aosp/'external'/x for x in ('mesa3d-venus','talkback','espeak-ng')]
+    present=[x.exists() or x.is_symlink() for x in roots]
+    if any(present) and not all(present):
+        raise ValueError('partial auxiliary checkout set')
+    if not any(present):
+        deliver(archive,aosp,kernarium,seal,size,max(1,int(guard.remaining())))
+    else:
+        for path in roots:
+            real_directory(path)
+        for script in ('verify-mesa-venus-source.py','verify-accessibility-source.py'):
+            guard.run(kernarium,sys.executable,'-B',str(kernarium/'android/lineage-24/tools'/script),
+                      '--android-root',str(kernarium/'android/lineage-24'),'--aosp-source',str(aosp))
+    offline_sync(aosp,kernarium,REPO,REPO_TREE,max(1,int(guard.remaining())),max_lfs_bytes)
+
+
+def execute(red,kernarium,aosp,kernel,proof,archive,seal,size,seconds,max_lfs_bytes,*,derive_only=False):
+    guard=Guard(seconds,max_lfs_bytes)
+    helper=Path(__file__).resolve(strict=True)
+    text=derive(red,helper)
+    original=red/REL
+    original_hash=hashlib.sha256(original.read_bytes()).hexdigest()
+    print('OFFLINE_ORIGINAL_PRODUCER_BLOB='+PRODUCER_BLOB,flush=True)
+    print('OFFLINE_DERIVED_PRODUCER_SHA256='+hashlib.sha256(text.encode()).hexdigest(),flush=True)
+    print('OFFLINE_INPUT_HELPER_SHA256='+hashlib.sha256(helper.read_bytes()).hexdigest(),flush=True)
+    with tempfile.NamedTemporaryFile(mode='w',prefix='.andarium-offline-',suffix='.sh',
+                                     dir=original.parent,delete=False) as f:
+        f.write(text)
+        derivative=Path(f.name)
+    try:
+        guard.run(red,'bash','-n',str(derivative))
+        if derive_only:
+            print('ACTUAL_PINNED_PRODUCER_DERIVATION_AND_SYNTAX_PASS; NO_SOURCE_PREPARATION',flush=True)
+            return
+        if aosp!=AOSP or not all(x is not None and x.is_absolute() for x in (kernarium,kernel,proof,archive)):
+            raise ValueError('explicit reviewed absolute candidate and input paths required')
+        if not isinstance(seal,str) or len(seal)!=64 or any(c not in '0123456789abcdef' for c in seal) or type(size) is not int or size<=0:
+            raise ValueError('independent auxiliary archive receipt required')
+        if proof.exists() or proof.is_symlink():
+            raise ValueError('existing proof output')
+        # Original producer's Repo command is always the actual pinned
+        # installed launcher, not a stub or permissive command interceptor.
+        launcher=aosp/'.repo/repo/repo'
+        if launcher.is_symlink() or not launcher.is_file():
+            raise ValueError('missing actual Repo launcher')
+        # Original Git identity preflight retained: private temporary Git
+        # config supplies the required noninteractive identity, not user state.
+        with tempfile.TemporaryDirectory(prefix='.andarium-offline-config-') as tmp:
+            cfg=Path(tmp)/'gitconfig'
+            cfg.write_text('[user]\n name = Andarium offline producer\n email = andarium@localhost.invalid\n')
+            cfg.chmod(0o600)
+            env=guard.env.copy()
+            env.update(GIT_CONFIG_GLOBAL=str(cfg),GIT_AUTHOR_NAME='Andarium offline producer',
+                       GIT_AUTHOR_EMAIL='andarium@localhost.invalid',GIT_COMMITTER_NAME='Andarium offline producer',
+                       GIT_COMMITTER_EMAIL='andarium@localhost.invalid',
+                       PATH=str(launcher.parent)+os.pathsep+os.environ.get('PATH',''),
+                       ANDARIUM_OFFLINE_INPUT_SECONDS=str(max(1,int(guard.remaining()))),
+                       ANDARIUM_OFFLINE_LFS_BYTES=str(max_lfs_bytes),
+                       ANDARIUM_OFFLINE_AUX_ARCHIVE=str(archive),ANDARIUM_OFFLINE_AUX_SEAL=seal,
+                       ANDARIUM_OFFLINE_AUX_BYTES=str(size))
+            env.pop('ANDARIUM_ACCESSIBILITY_CACHE',None)
+            subprocess.run(['bash',str(derivative),str(kernarium),str(aosp),str(kernel),str(proof),
+                            '1001','--jobs','4','--diagnostic-userdebug','--source-checkpoint-only'],
+                           cwd=red,env=env,stdin=subprocess.DEVNULL,check=True,timeout=guard.remaining())
+            guard.remaining()
+        # Original producer, not this adapter, creates the source marker.
+        from modal_checkpoint_stage import check_prepared
+        check_prepared(aosp.parent,phase='source-prepared')
+        print('ORIGINAL_OFFLINE_SOURCE_PRODUCER_COMPLETED; PERSISTENCE_SEPARATE',flush=True)
+    finally:
+        derivative.unlink()
+        if hashlib.sha256(original.read_bytes()).hexdigest()!=original_hash:
+            raise ValueError('original producer changed')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--derive-only',action='store_true')
+    p.add_argument('--prepare-inputs',action='store_true')
+    p.add_argument('--red',type=Path)
+    p.add_argument('--aosp',type=Path)
+    p.add_argument('--kernarium',type=Path)
+    p.add_argument('--kernel',type=Path)
+    p.add_argument('--proof',type=Path)
+    p.add_argument('--aux-archive',type=Path)
+    p.add_argument('--aux-seal')
+    p.add_argument('--aux-bytes',type=int)
+    p.add_argument('--seconds',type=int,required=True)
+    p.add_argument('--max-lfs-bytes',type=int,required=True)
+    a=p.parse_args()
+    if a.prepare_inputs and not a.derive_only and all(x is not None for x in (a.aosp,a.kernarium,a.aux_archive,a.aux_seal,a.aux_bytes)) and not any((a.red,a.kernel,a.proof)):
+        prepare_inputs(a.aosp,a.kernarium,a.aux_archive,a.aux_seal,a.aux_bytes,a.seconds,a.max_lfs_bytes)
+    elif not a.prepare_inputs and a.red is not None:
+        execute(a.red,a.kernarium,a.aosp,a.kernel,a.proof,a.aux_archive,a.aux_seal,a.aux_bytes,a.seconds,a.max_lfs_bytes,derive_only=a.derive_only)
+    else:
+        p.error('explicit original source checkout or internal input preparation required')

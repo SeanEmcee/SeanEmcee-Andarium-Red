@@ -1,4 +1,4 @@
-name: Andarium Red - actual offline Repo control qualification
+name: Andarium Red - real local-only Repo synchronization and offline producer integration
 on:
   push:
     branches: [build/modal-android17-readiness]
@@ -12,7 +12,7 @@ jobs:
   control:
     if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
-          python3 -m py_compile tools/modal_offline_repo.py
+          python3 -m py_compile tools/modal_offline_repo.py tools/modal_offline_producer.py
       - name: Acquire actual reviewed Repo code and pinned manifest local Git mirrors
         run: |
           set -euo pipefail
@@ -46,3 +46,29 @@ jobs:
           timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --initialize-control --aosp "$RUNNER_TEMP/local-control" --kernarium "$RUNNER_TEMP/Kernarium" --repo-source "$RUNNER_TEMP/repo-source" --manifest-source "$RUNNER_TEMP/manifest-source" --repo-revision 83eb32ef8758d5f89bdc7237b7513e40cadd1409 --repo-tree 466b0476f47aa62e4f64e385214cc55e315aa028 --seconds 170 --max-lfs-bytes 1
           test ! -e "$RUNNER_TEMP/local-control/.andarium-red-source-checkpoint.json"
           echo ACTUAL_FRESH_OFFLINE_REPO_CONTROL_QUALIFICATION_PASS
+      - name: Fetch actual pinned selected project objects without checkout
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/local-control"
+          export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
+          timeout 150s python3 -B .repo/repo/repo sync --network-only --no-manifest-update --fail-fast -j1 external/chromium-webview/patches
+          test ! -e external/chromium-webview/patches
+      - name: Real pinned local-only checkout under network isolation
+        run: |
+          set -euo pipefail
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+          timeout 120s "${offline[@]}" python3 -B - "$PWD/tools" "$RUNNER_TEMP/local-control" "$RUNNER_TEMP/Kernarium" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,sys.argv[1])
+          from modal_offline_repo import qualify_scoped_sync
+          qualify_scoped_sync(Path(sys.argv[2]),Path(sys.argv[3]),'83eb32ef8758d5f89bdc7237b7513e40cadd1409','466b0476f47aa62e4f64e385214cc55e315aa028','external/chromium-webview/patches',110)
+          PY
+      - name: Derive directly from actual protected original producer, validate syntax and preserve source
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --no-hardlinks "$PWD" "$RUNNER_TEMP/Red"
+          git -C "$RUNNER_TEMP/Red" checkout --detach 9c8ef6179fc2eac39b206f6afdd2beff350aa999
+          timeout 120s python3 -B tools/modal_offline_producer.py --derive-only --red "$RUNNER_TEMP/Red" --seconds 110 --max-lfs-bytes 1
+          test -z "$(git -C "$RUNNER_TEMP/Red" status --porcelain)"
+          echo ACTUAL_PROTECTED_PRODUCER_OFFLINE_ADAPTER_DERIVATION_PASS

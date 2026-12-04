@@ -288,6 +288,47 @@ def initialize_control(aosp,kernarium,repo_source,manifest_source,repo_revision,
     print('NO_PROJECT_SYNC_OR_PREPARED_MARKER',flush=True)
 
 
+def sync_local(guard,aosp,launcher,paths=()):
+    """Use the same actual local-only transport for full and scoped runs."""
+    real_directory(aosp)
+    if launcher != aosp/'.repo/repo/repo' or launcher.is_symlink() or not launcher.is_file():
+        raise ValueError('unexpected Repo launcher')
+    for name in paths:
+        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_./+-]+',name) or any(p in ('','.','..') for p in name.split('/')):
+            raise ValueError('invalid local sync project path')
+    guard.run(aosp,sys.executable,'-B',str(launcher),'sync','--local-only',
+              '--no-manifest-update','--detach','--fail-fast','-j','4',*paths)
+
+
+def qualify_scoped_sync(aosp,kernarium,repo_revision,repo_tree,path,seconds):
+    """Real scoped checkout from pre-fetched public pinned Git objects.
+
+    This does not admit an incomplete tree for production preparation.
+    """
+    guard=Guard(seconds,1)
+    real_directory(aosp)
+    real_directory(kernarium)
+    check_git_root(guard,kernarium,kernarium,KERNARIUM)
+    control=real_directory(aosp/'.repo')
+    manifests=real_directory(control/'manifests')
+    code=real_directory(control/'repo')
+    check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
+    check_git_root(guard,code,control,repo_revision,repo_tree)
+    verify_manifest_entry(guard,control,manifests)
+    expected=pins(read_bounded_file(kernarium/'android/lineage-24/metadata/base-manifest.xml',CAP))
+    if path not in expected:
+        raise ValueError('scoped project not in independent manifest')
+    target=aosp/path
+    if target.exists() or target.is_symlink():
+        raise ValueError('qualification requires not-yet-checked-out project')
+    sync_local(guard,aosp,code/'repo',(path,))
+    if verify_projects(aosp,{path:expected[path]},timeout=guard.remaining())!=1:
+        raise ValueError('actual local sync project not verified')
+    if guard.git(target,'status','--porcelain','--untracked-files=normal'):
+        raise ValueError('local-only checkout dirty')
+    print('ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS path='+path+' revision='+expected[path],flush=True)
+
+
 def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
     guard=Guard(seconds,max_lfs_bytes)
     real_directory(aosp)
@@ -339,7 +380,7 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
         if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):
             raise ValueError('dirty source project: '+path)
     print('OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',flush=True)
-    repo('sync','--local-only','--no-manifest-update','--detach','--fail-fast','-j','4')
+    sync_local(guard,aosp,launcher)
     if manifest_map(repo('manifest','-r'))!=expected:
         raise ValueError('post-sync pinned manifest differs')
     verify_projects(aosp,expected,timeout=min(1800,guard.remaining()))
