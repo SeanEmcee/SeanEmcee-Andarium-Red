@@ -89,7 +89,7 @@ def run_guest(*,volume,views,writer,scratch,generation,plan,evidence,budget,dead
     if type(budget) is not PhaseBudget:
         raise ValueError('explicit phase budget required')
     admit(plan,evidence,deadline)
-    prep_end,_=budget.cutoff(deadline)
+    prep_end,publish_end=budget.cutoff(deadline)
     # Preflight uses the original project and layer checks and has its own
     # bounded reservation before the minimum producer phase.
     preflight_end=min(prep_end-600, monotonic()+240)
@@ -119,7 +119,11 @@ def run_guest(*,volume,views,writer,scratch,generation,plan,evidence,budget,dead
             lower=LOWER,image=IMAGE,backing=BACKING,candidate=CANDIDATE,deps=deps,donor=donor,
             companion_gitdirs=gitdirs,scratch=scratch,plan=plan,evidence=evidence,budget=budget,
             deadline=deadline,size=SIZE,lfs=LFS,git=GIT)
+        remaining(publish_end)
         return result
     finally:
+        # Cleanup belongs to the writer phase, not the independent reader.
+        # Failure to unmount within the reserved phase invalidates the result.
         for dst in reversed(live):
-            command(deadline,'umount',str(dst))
+            command(publish_end,'umount',str(dst))
+        remaining(publish_end)

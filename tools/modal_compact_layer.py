@@ -15,7 +15,7 @@ import zlib
 
 from modal_changed_layer import (size_ok, image_check, allocated_image, hash_image,
                                  remaining, run, real_directory, nonoverlap, mounted)
-from modal_checkpoint_transport import identity, publish, verified_chunks, ScopedMountStore, MANIFEST_CAP, CHUNK
+from modal_checkpoint_transport import identity, publish, verified_chunks, ScopedMountStore, MANIFEST_CAP, CHUNK, prefix
 from modal_checkpoint_transaction import DeadlineStore, ChunkReader
 
 BLOCK=1024**2
@@ -189,10 +189,15 @@ def publish_scoped(mount,generation,ident,image,size,cap,reserved,deadline,commi
     # The writer is now populated, so check the original kernel mount ID
     # instead of repeating the empty-generation admission.
     from modal_compact_topology import mount_identity
-    if mount_identity(mount,readonly=False)!=view[1]:
-        raise ValueError('compact writer mount changed before commit')
-    run(deadline,'sync',str(mount))
-    if mount_identity(mount,readonly=False)!=view[1]:
-        raise ValueError('compact writer mount changed during commit')
+    def check_commit_scope():
+        if (mount_identity(volume,readonly=False)!=view[0] or
+            mount_identity(mount,readonly=False)!=view[1] or
+            not os.path.samefile(volume/prefix(generation).rstrip('/'),mount)):
+            raise ValueError('compact provider root or writer scope changed')
+    check_commit_scope()
+    # Modal documents sync on the provider-mounted path, not a local bind
+    # alias. The sole writer has already closed all checkpoint files.
+    run(deadline,'sync',str(volume))
+    check_commit_scope()
     remaining(deadline)
     return seal,count

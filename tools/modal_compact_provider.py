@@ -316,8 +316,12 @@ def execute_bound(tx,budget):
     try:
         tx.check_spending()
         budget.cutoff(tx.deadline)
-        sb=tx.modal.Sandbox.from_id(tx.writer_id)
-        if sb.object_id!=tx.writer_id or sb.poll() is not None or [x.object_id for x in tx.modal.Sandbox.list()]!=[tx.writer_id]:
+        candidate=tx.modal.Sandbox.from_id(tx.writer_id)
+        if candidate.object_id!=tx.writer_id:
+            raise ValueError('provider returned different writer identity')
+        # Never retain an unrelated handle for failure cleanup.
+        sb=candidate
+        if sb.poll() is not None or [x.object_id for x in tx.modal.Sandbox.list()]!=[tx.writer_id]:
             raise ValueError('exact active compact writer required')
         # Confirm all staged source bytes are from the exact reviewed
         # authorization commit. No local untracked replacements.
@@ -335,12 +339,17 @@ def execute_bound(tx,budget):
     except BaseException:
         tx.state='failed'
         try:
-            if sb is not None and sb.poll() is None:
-                sb.terminate(wait=True)
+            if sb is not None:
+                if sb.object_id!=tx.writer_id:
+                    raise ValueError('writer identity changed before failure cleanup')
+                if sb.poll() is None:
+                    sb.terminate(wait=True)
         finally:
             tx.reconcile()
         raise
     try:
+        if sb.object_id!=tx.writer_id:
+            raise ValueError('writer identity changed before termination')
         if sb.poll() is None:
             sb.terminate(wait=True)
         if tx.terminated() is not True:
