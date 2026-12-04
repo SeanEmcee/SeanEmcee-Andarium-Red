@@ -1,0 +1,59 @@
+name: Andarium Red - actual bounded local LFS dependency delivery
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-offline-lfs-delivery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  deliver:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve original producer and compile changed modules
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 -m py_compile tools/modal_offline_repo.py tools/modal_offline_producer.py
+      - name: Acquire actual independent x86_64 WebView LFS source into disposable donor
+        run: |
+          set -euo pipefail
+          export GIT_LFS_SKIP_SMUDGE=1 GIT_TERMINAL_PROMPT=0
+          rev=a71893ba05acc77405e46262d458b47ab2b11e54
+          oid=a98312a1427ca5c029e30009cc4a002e90affe9370e42b7f93a88ee6425c1278
+          donor="$RUNNER_TEMP/donor"
+          git clone --no-checkout --depth 1 https://github.com/LineageOS/android_external_chromium-webview_prebuilt_x86_64.git "$donor"
+          git -C "$donor" fetch --no-tags --depth 1 origin "$rev"
+          git -C "$donor" checkout --detach "$rev"
+          test "$(git -C "$donor" rev-parse HEAD:webview.apk)" = ac914359b2a441514109d15509d3e15327a95908
+          test "$(git -C "$donor" show HEAD:webview.apk | sed -n 's/^oid sha256://p')" = "$oid"
+          test "$(git -C "$donor" show HEAD:webview.apk | sed -n 's/^size //p')" = 358908264
+          timeout 180s git -C "$donor" lfs fetch --include=webview.apk --exclude= origin "$rev"
+          mkdir "$RUNNER_TEMP/sealed-inputs"
+          object="$donor/.git/lfs/objects/${oid:0:2}/${oid:2:2}/$oid"
+          test "$(stat -c %s "$object")" = 358908264
+          test "$(sha256sum "$object" | cut -d' ' -f1)" = "$oid"
+          ln "$object" "$RUNNER_TEMP/sealed-inputs/$oid"
+          chmod a-w "$RUNNER_TEMP/sealed-inputs/$oid"
+          git clone --no-checkout --no-hardlinks "$donor" "$RUNNER_TEMP/candidate"
+          git -C "$RUNNER_TEMP/candidate" checkout --detach "$rev"
+          test ! -e "$RUNNER_TEMP/candidate/.git/lfs/objects/${oid:0:2}/${oid:2:2}/$oid"
+      - name: Actual sealed payload delivery into empty local LFS store with network blocked
+        run: |
+          set -euo pipefail
+          oid=a98312a1427ca5c029e30009cc4a002e90affe9370e42b7f93a88ee6425c1278
+          candidate="$RUNNER_TEMP/candidate"
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+          timeout 150s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$candidate" --project-revision a71893ba05acc77405e46262d458b47ab2b11e54 --seconds 140 --max-lfs-bytes 358908264 --lfs-payloads "$RUNNER_TEMP/sealed-inputs"
+          test "$(stat -c %s "$candidate/webview.apk")" = 358908264
+          test "$(sha256sum "$candidate/webview.apk" | cut -d' ' -f1)" = "$oid"
+          test "$(sha256sum "$RUNNER_TEMP/sealed-inputs/$oid" | cut -d' ' -f1)" = "$oid"
+          echo ACTUAL_PINNED_X86_64_LFS_DEPENDENCY_DELIVERY_PASS

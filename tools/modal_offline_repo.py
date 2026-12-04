@@ -119,12 +119,94 @@ def lfs_entries(guard, project):
     return entries
 
 
-def verify_lfs(guard, project, *, materialize):
+def verify_payload(guard,path,oid,size,*,sink=None):
+    """Read exactly the independently pinned payload; optionally stage it."""
+    if path.is_symlink() or path.resolve(strict=True)!=path:
+        raise ValueError('redirected LFS object')
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as raw:
+        initial=os.fstat(raw.fileno())
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size!=size:
+            raise ValueError('LFS object size or type mismatch')
+        digest=hashlib.sha256()
+        remaining=size
+        while remaining:
+            guard.remaining()
+            block=raw.read(min(remaining,1024**2))
+            if not block:
+                raise ValueError('truncated LFS object')
+            if sink is not None and sink.write(block)!=len(block):
+                raise OSError('short LFS object staging write')
+            remaining-=len(block)
+            digest.update(block)
+        final=os.fstat(raw.fileno())
+        if raw.read(1) or digest.hexdigest()!=oid or (initial.st_size,initial.st_mtime_ns,initial.st_ctime_ns)!=(final.st_size,final.st_mtime_ns,final.st_ctime_ns):
+            raise ValueError('LFS object digest or stability mismatch')
+
+
+def install_local_lfs(guard,project,boundary,payload_root,entries):
+    """Deliver actual missing LFS objects from an independent local source.
+
+    The original pinned HEAD pointer supplies object identity and size.
+    Exclusive disposable candidate and external network isolation required.
+    No provider calls, source object edits, fetches, or overwrite of objects.
+    """
+    import shutil
+    real_directory(boundary)
+    real_directory(payload_root)
+    if payload_root.is_relative_to(boundary) or boundary.is_relative_to(payload_root):
+        raise ValueError('LFS input source overlaps writable candidate')
+    rows=guard.git(project,'lfs','env').decode().splitlines()
+    dirs=[x.removeprefix('LocalMediaDir=') for x in rows if x.startswith('LocalMediaDir=')]
+    if len(dirs)!=1:
+        raise ValueError('unknown LFS storage location')
+    media=Path(dirs[0])
+    if not media.is_absolute() or media.resolve(strict=False)!=media or not media.is_relative_to(boundary):
+        raise ValueError('LFS storage escapes candidate')
+    # All path components are owned by the exclusive candidate writer.
+    media.mkdir(parents=True,exist_ok=True)
+    real_directory(media)
+    installed=0
+    for name,oid,size in entries:
+        if not re.fullmatch(r'[0-9a-f]{64}',oid):
+            raise ValueError('invalid LFS object identity')
+        target=media/oid[:2]/oid[2:4]/oid
+        for directory in (target.parent.parent,target.parent):
+            if directory.is_symlink():
+                raise ValueError('redirected LFS object directory')
+            directory.mkdir(exist_ok=True)
+            real_directory(directory)
+        if target.exists() or target.is_symlink():
+            verify_payload(guard,target,oid,size)
+            continue
+        source=payload_root/oid
+        if shutil.disk_usage(target.parent).free<size+1024**2:
+            raise ValueError('insufficient LFS staging space')
+        fd,tempname=tempfile.mkstemp(prefix='.andarium-lfs-',dir=target.parent)
+        temp=Path(tempname)
+        try:
+            with os.fdopen(fd,'wb') as sink:
+                verify_payload(guard,source,oid,size,sink=sink)
+                sink.flush()
+                os.fsync(sink.fileno())
+            guard.remaining()
+            # Exclusive publication on same filesystem; no replacement.
+            os.link(temp,target,follow_symlinks=False)
+            verify_payload(guard,target,oid,size)
+            installed+=size
+        finally:
+            temp.unlink()
+    print('LOCAL_SEALED_LFS_DELIVERED_BYTES='+str(installed),flush=True)
+
+
+def verify_lfs(guard, project, *, materialize, payload_root=None, boundary=None):
     entries=lfs_entries(guard,project)
     if not entries:
         return 0
     if materialize:
         guard.git(project,'lfs','install','--local')
+        if payload_root is not None:
+            install_local_lfs(guard,project,boundary,payload_root,entries)
         guard.git(project,'lfs','checkout')
     # Verify the local LFS object store AND the actual working file, not just
     # the ls-files marker (which does not prove hash equality).
@@ -383,7 +465,7 @@ def qualify_scoped_sync(aosp,kernarium,repo_revision,repo_tree,path,seconds):
     print('ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS path='+path+' revision='+expected[path],flush=True)
 
 
-def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
+def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,payload_root=None):
     guard=Guard(seconds,max_lfs_bytes)
     real_directory(aosp)
     real_directory(kernarium)
@@ -446,7 +528,7 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
     # Scan every pinned project, not just .lfsconfig paths, and fail on any
     # absent pointer/object/payload. Full scan time is not yet qualified.
     for path in expected:
-        verify_lfs(guard,aosp/path,materialize=True)
+        verify_lfs(guard,aosp/path,materialize=True,payload_root=payload_root,boundary=aosp)
     guard.run(kernarium,'sh',str(kernarium/'android/lineage-24/build/preflight.sh'),
               '--aosp-source',str(aosp),'--source-only')
     print('OFFLINE_LFS_FILES_VERIFIED='+str(guard.files),flush=True)
@@ -466,6 +548,7 @@ if __name__=='__main__':
     p.add_argument('--lfs-project',type=Path)
     p.add_argument('--project-revision')
     p.add_argument('--check-only',action='store_true')
+    p.add_argument('--lfs-payloads',type=Path)
     p.add_argument('--seconds',type=int,required=True)
     p.add_argument('--max-lfs-bytes',type=int,required=True)
     a=p.parse_args()
@@ -474,10 +557,10 @@ if __name__=='__main__':
     elif not a.initialize_control and a.lfs_project is not None and a.project_revision and not any((a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.repo_source,a.manifest_source)):
         guard=Guard(a.seconds,a.max_lfs_bytes)
         check_git_root(guard,a.lfs_project,a.lfs_project,a.project_revision)
-        if not verify_lfs(guard,a.lfs_project,materialize=not a.check_only):
+        if not verify_lfs(guard,a.lfs_project,materialize=not a.check_only,payload_root=a.lfs_payloads,boundary=a.lfs_project):
             raise ValueError('expected actual LFS files absent')
         print('ACTUAL_LFS_PAYLOAD_VERIFIED files='+str(guard.files)+' bytes='+str(guard.bytes),flush=True)
     elif not a.initialize_control and all((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only,a.repo_source,a.manifest_source)):
-        offline_sync(a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.seconds,a.max_lfs_bytes)
+        offline_sync(a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.seconds,a.max_lfs_bytes,payload_root=a.lfs_payloads)
     else:
         p.error('choose offline control initialization, full initialized candidate sync or single-project LFS verification')
