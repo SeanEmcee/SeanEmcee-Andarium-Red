@@ -1,0 +1,28 @@
+name: Andarium Red - distinct single-use preparation admission regression
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-next-preparation-admission.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify protected source and exercise new admission without credentials
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code fca13de00f87e3f6832b7af05c5bd2a30c7cb0d2 HEAD -- docs/modal-preparation-owner-evidence.json tools/modal_prepare_guest.py tools/modal_changed_layer.py tools/modal_isolated_prepare.py tools/modal_offline_producer.py tools/modal_authenticated_recovery.py tools/test_modal_authenticated_recovery.py tools/test_modal_layer_recovery_eligibility.py
+          test ! -e docs/modal-preparation-next-authorization.json
+          python3 -m py_compile tools/modal_next_preparation_admission.py tools/modal_prepare_once.py tools/test_modal_next_preparation_admission.py
+          timeout 90s python3 -B tools/test_modal_next_preparation_admission.py

@@ -23,18 +23,15 @@ from modal_existing_input_evidence import SNAPSHOT, MANIFEST, CAP, pins, read_bo
 from modal_retained_prepare import verify_receipts, ROOT, SEAL
 from modal_clean_host_root import PREFIX as ROOT_PREFIX
 from modal_isolated_prepare import ROOT_SEAL
-from modal_qualification_admission import ROOT_IMAGE, check_event, rates_per_second
+from modal_qualification_admission import ROOT_IMAGE, rates_per_second
 from modal_vm_qualification import inspect_provider, VOLUME
 from modal_checkpoint_transport import (PINS, CHUNK, MANIFEST_CAP, prefix, identity,
                                         ModalVolumeStore, publish, verified_chunks)
 from modal_checkpoint_transaction import DeadlineStore
 from modal_prepare_guest import SIZE, IMAGE
 
-GEN='layer-20261204-preparation-corrected-once'
-CONTROL='andarium-qualification/20261204-preparation-corrected-once/'
-PRIOR_CONTROL='andarium-qualification/20261204-preparation-once/'
-PRIOR_VM='sb-01M8ZNNGTW1WK8Y5J4RFR9Q2PD'
-PRIOR_SOURCE='3e5134a380387770a96901096a14424602a385fb'
+from modal_next_preparation_admission import (NEXT_KEY, GEN, CONTROL, load_authorization,
+                                              verify_prior_attempts)
 PROBE_BYTES=16*1024**2
 GIB=1024**3
 REMOTE_CAP=SIZE+MANIFEST_CAP+4096*((SIZE+CHUNK-1)//CHUNK+2)
@@ -232,8 +229,14 @@ def stage_tools(sb,end):
     print('ACTUAL_GUEST_SOURCE_BYTES_VERIFIED='+str(used),flush=True)
 
 
-def run(evidence):
-    check_event(os.environ)
+def verify_idle():
+    if json.loads(subprocess.check_output(['modal','container','list','--env','main','--json'],timeout=30,text=True))!=[]:
+        raise ValueError('active containers')
+
+
+def run():
+    # Fail closed before importing Modal or invoking any provider API.
+    evidence=load_authorization(Path(__file__).resolve().parent.parent,os.environ)
     admission(evidence,1)
     authorized_duration(evidence,datetime.now(timezone.utc))
     if shutil.disk_usage(tempfile.gettempdir()).free<SIZE+GIB:
@@ -245,8 +248,7 @@ def run(evidence):
     if w.name!='seanemcee':
         raise ValueError('workspace mismatch')
     app=inspect_provider(modal)
-    if json.loads(subprocess.check_output(['modal','container','list','--env','main','--json'],timeout=30,text=True))!=[]:
-        raise ValueError('active containers')
+    verify_idle()
     initial=bill(w)
     cpu,ram=rates_per_second(w.billing.rates())
     estimate=TIMEOUT*(8*cpu+64*ram)
@@ -260,13 +262,9 @@ def run(evidence):
     verify_receipts(lambda key,limit:read_bounded(vol,ROOT+key,limit))
     if hashlib.sha256(read_bounded(vol,ROOT_PREFIX+'manifest.json',1024**2)).hexdigest()!=ROOT_SEAL:
         raise ValueError('retained root receipt mismatch')
-    prior=json.loads(read_bounded(vol,PRIOR_CONTROL+'attempt.json',4096))
-    if prior.get('source')!=PRIOR_SOURCE or prior.get('snapshot')!=SNAPSHOT:
-        raise ValueError('prior immutable attempt receipt mismatch')
-    prior_vm=modal.Sandbox.from_id(PRIOR_VM)
-    if prior_vm.poll()!=137:
-        raise ValueError('prior termination evidence changed')
-    print('PRIOR_ATTEMPT_PRESERVED_AND_TERMINATED',flush=True)
+    verify_prior_attempts(lambda key,cap:read_bounded(vol,key,cap),
+                          lambda vm:modal.Sandbox.from_id(vm).poll())
+    print('BOTH_PRIOR_ATTEMPTS_PRESERVED_AND_TERMINATED',flush=True)
     absent(vol,CONTROL)
     absent(vol,prefix(GEN))
     root=modal.Image.from_id(ROOT_IMAGE)
@@ -275,19 +273,23 @@ def run(evidence):
         raise ValueError('pinned image identity mismatch')
     duration=authorized_duration(evidence,datetime.now(timezone.utc))
     admission(evidence,duration+60)
+    verify_idle()
     bill(w,initial)
+    admission(evidence,duration+60)
     # Marker is written before create; no automatic retry on any failure.
     attempt_raw=encode({'source':os.environ['GITHUB_SHA'],
              'snapshot':SNAPSHOT,'root':ROOT_IMAGE,'timeout':duration,'max_credit_usd':'3',
              'layer_bytes':SIZE,'generation':GEN,'compute_ceiling_usd':str(estimate)})
     put_once(vol,CONTROL+'attempt.json',attempt_raw,4096)
+    verify_idle()
+    bill(w,initial)
     admission(evidence,duration+30)
     print('SINGLE_PREPARATION_ADMISSION_PASS compute_ceiling='+str(estimate)+' provider_timeout='+str(duration),flush=True)
     sb=None
     end=monotonic()+duration
     try:
         sb=modal.Sandbox.create('sleep','infinity',app=app,image=root,
-             name='andarium-preparation-20261204-corrected-once',cpu=(8,8),memory=(65536,65536),
+             name='andarium-'+NEXT_KEY,cpu=(8,8),memory=(65536,65536),
              runtime='vm',timeout=duration,block_network=True,
              volumes={'/retained':vol.with_mount_options(read_only=True)},secrets=[])
         print('SINGLE_PREPARATION_VM_ID='+sb.object_id,flush=True)
@@ -376,9 +378,6 @@ def run(evidence):
 
 
 if __name__=='__main__':
-    if sys.argv[1:]!=['--once']:
-        raise SystemExit('explicit single-use workflow admission required')
-    p=Path('docs/modal-preparation-owner-evidence.json')
-    if p.is_symlink() or not p.is_file() or p.stat().st_size>4096:
-        raise ValueError('fresh reviewed owner evidence missing')
-    run(json.loads(p.read_text()))
+    if sys.argv[1:]!=['--next-once']:
+        raise SystemExit('new explicit single-use workflow admission required; old approvals consumed')
+    run()
