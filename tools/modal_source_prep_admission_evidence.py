@@ -287,10 +287,127 @@ def failed_compact_diagnosis():
     print('FAILED_COMPACT_READ_ONLY_DIAGNOSIS_COMPLETE; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
 
 
+
+def failed_retry_diagnosis():
+    """Authenticate both consumed attempts. Read-only, no Sandbox allocation."""
+    import hashlib
+    import importlib.metadata
+    from datetime import timedelta
+    from time import monotonic
+    import modal
+    from modal.exception import NotFoundError
+    from modal_authenticated_recovery import github_read, ROOT, REPO, BRANCH, META_CAP, LOG_CAP
+    from modal_compact_acceptance import timestamp
+    from modal_compact_provider import REVIEWED_VOLUME_ID, verify_failed_attempt, compute_reserve
+    from modal_compact_completion import RETRY_GEN, attempt_receipt, control
+    from modal_compact_topology import CompactCapacity
+    from modal_existing_input_evidence import read_bounded
+    from modal_checkpoint_transport import prefix
+    from modal_prepare_once import verify_idle
+    from modal_vm_qualification import VOLUME
+    source='c2db9b895742f740f0a4b8e6e550a5e4f269b5d5'
+    rid=47444217669
+    jid=145429508755
+    sid='sb-01M91N47TMDDPF12HEHXAZ0N9W'
+    deadline=monotonic()+100
+    def get(path,cap):
+        raw=github_read(ROOT+path,cap,deadline)
+        if not isinstance(raw,bytes) or not 0<len(raw)<=cap:
+            raise ValueError('retry evidence outside bound')
+        return raw
+    def meta():
+        row=json.loads(get('runs/'+str(rid),META_CAP))
+        expected={'id':rid,'head_sha':source,'path':'.github/workflows/andarium-compact-preparation-once.yml',
+                  'head_branch':BRANCH,'event':'push','run_attempt':1,'status':'completed','conclusion':'failure'}
+        if any(row.get(k)!=v for k,v in expected.items()) or any(row.get(k,{}).get('full_name')!=REPO for k in ('repository','head_repository')):
+            raise ValueError('failed retry run identity differs')
+    meta()
+    data=json.loads(get('runs/'+str(rid)+'/jobs?filter=all&per_page=100',META_CAP))
+    rows=data.get('jobs')
+    if data.get('total_count')!=2 or not isinstance(rows,list) or len(rows)!=2:
+        raise ValueError('failed retry job inventory differs')
+    for name,expected_id,conclusion in (('route',145429419466,'success'),('prepare',jid,'failure')):
+        matched=[j for j in rows if j.get('name')==name]
+        if len(matched)!=1 or any(matched[0].get(k)!=v for k,v in {'id':expected_id,'head_sha':source,'run_id':rid,'run_attempt':1,'status':'completed','conclusion':conclusion}.items()):
+            raise ValueError('failed retry job identity differs')
+    prep=next(j for j in rows if j['id']==jid)
+    steps=[s for s in prep['steps'] if s['name']=='Single compact preparation and bounded independent persistence']
+    if len(steps)!=1 or steps[0].get('status')!='completed' or steps[0].get('conclusion')!='failure':
+        raise ValueError('failed retry execution step differs')
+    start=timestamp(steps[0]['started_at']);end=timestamp(steps[0]['completed_at'])+timedelta(seconds=1)
+    if not 0<(end-start).total_seconds()<=1832:
+        raise ValueError('failed retry step outside bound')
+    expected=(
+        'COMPACT_PREPARATION_WRITER_ID='+sid,
+        'QUALIFIED_REPO_CONTROL_IDENTITY_PASS revision=d7c431b9968d928373fe9b463a51d304d3b2c48a tree=ef07fad6abcb54fef7e459f24031d8ce7bc64081',
+        '/andarium-tools/modal_offline_host.sh: line 31: /dev/fd/63: No such file or directory',
+        'FINAL_AUTHENTICATED_METER_OBSERVED_USD=2.03932453 BILLED_USD=0 ATTEMPT_OBSERVED_DELTA_USD=0.03000000',
+    )
+    logs=get('jobs/'+str(jid)+'/logs',LOG_CAP).decode().splitlines()
+    times=[]
+    for marker in expected:
+        found=[timestamp(line.partition(' ')[0]) for line in logs if line.partition(' ')[2]==marker]
+        if len(found)!=1 or not start<=found[0]<end:
+            raise ValueError('failed retry marker missing or outside step')
+        times.append(found[0])
+    if times!=sorted(times) or len(set(times))!=len(times):
+        raise ValueError('failed retry chronology differs')
+    final=[timestamp(line.partition(' ')[0]) for line in logs if line.partition(' ')[2]=='FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE']
+    if len(final)!=2 or not times[-1]<final[-1]<end:
+        raise ValueError('failed retry final reconciliation evidence differs')
+    meta()
+    if importlib.metadata.version('modal')!='1.6.4':
+        raise ValueError('SDK drift')
+    workspace=modal.Workspace.from_context();workspace.hydrate()
+    if workspace.name!='seanemcee':
+        raise ValueError('workspace differs')
+    if [x.name for x in modal.Environment.objects.list()]!=['main'] or [x.name for x in modal.Volume.objects.list()]!=[VOLUME]:
+        raise ValueError('exclusive workspace scope differs')
+    verify_idle()
+    if list(modal.Sandbox.list()):
+        raise ValueError('active Sandbox inventory')
+    vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False);vol.hydrate()
+    if vol.object_id!=REVIEWED_VOLUME_ID:
+        raise ValueError('Volume differs')
+    verify_failed_attempt(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
+    print('ORIGINAL_FAILED_COMPACT_RECEIPT_AND_TERMINATION_REVERIFIED',flush=True)
+    handle=modal.Sandbox.from_id(sid);status=handle.poll()
+    if handle.object_id!=sid or type(status) is not int or status!=137:
+        raise ValueError('failed retry termination differs')
+    raw=read_bounded(vol,control(RETRY_GEN)+'attempt.json',4096)
+    obj=json.loads(raw)
+    plan=CompactCapacity(234881024,156873680487,536870912,10737419,16777216)
+    if raw!=attempt_receipt(source,RETRY_GEN,8*1024**3,plan,obj['timeout'],Decimal(obj['compute_ceiling_usd'])):
+        raise ValueError('failed retry receipt differs')
+    for name,key,cap in (('RESULT',control(RETRY_GEN)+'result.json',8192),('MANIFEST',prefix(RETRY_GEN)+'manifest.json',65536)):
+        try:read_bounded(vol,key,cap)
+        except (NotFoundError,FileNotFoundError):pass
+        else:raise ValueError('unexpected failed retry '+name)
+        print('FAILED_RETRY_'+name+'_ABSENT',flush=True)
+    verify_idle()
+    if list(modal.Sandbox.list()):
+        raise ValueError('workspace no longer idle')
+    summary=workspace.billing.summary(cycle='2026-12')
+    m,b=summary.metered_cost,summary.billed_cost
+    if any(type(v) is not Decimal or not v.is_finite() for v in (m,b)) or m<0 or b!=0:
+        raise ValueError('billing safeguard rejected')
+    reserve=compute_reserve(workspace.billing.rates())
+    exposure=max(m,Decimal('2.03932453'))+Decimal('19')
+    if exposure>30:
+        raise ValueError('combined third-attempt exposure exceeds monthly cap')
+    print('FAILED_RETRY_TERMINATED='+sid+' STATUS='+str(status),flush=True)
+    print('CONSUMED_RETRY_ATTEMPT_SHA256='+hashlib.sha256(raw).hexdigest(),flush=True)
+    print('CURRENT_GROSS_USD='+str(m)+' BILLED_USD='+str(b)+'; NOT_SETTLED_INVOICE',flush=True)
+    print('THIRD_ATTEMPT_CONSERVATIVE_EXPOSURE_USD='+str(exposure)+' COMPUTE_RESERVE_USD='+str(reserve),flush=True)
+    print('BOTH_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+
+
 if __name__=='__main__':
     import sys
     if sys.argv[1:]==['--failed-compact-diagnosis']:
         failed_compact_diagnosis()
+    elif sys.argv[1:]==['--failed-retry-diagnosis']:
+        failed_retry_diagnosis()
     elif not sys.argv[1:]:
         inspect_only()
     else:
