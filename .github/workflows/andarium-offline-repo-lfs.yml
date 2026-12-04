@@ -1,0 +1,56 @@
+name: Andarium Red - actual pinned WebView offline LFS qualification
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-offline-repo-lfs.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  lfs:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify original producer unchanged and actual offline admission code compiles
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 -m py_compile tools/modal_offline_repo.py
+          git lfs version
+      - name: Fetch actual pinned ARM64 WebView object from upstream public source on disposable runner
+        run: |
+          set -euo pipefail
+          export GIT_LFS_SKIP_SMUDGE=1 GIT_TERMINAL_PROMPT=0
+          project="$RUNNER_TEMP/webview-arm64"
+          revision=5de662a4d42b57a2efe4114e499d38fa3ce41f9d
+          git clone --no-checkout --depth 1 --filter=blob:none https://github.com/LineageOS/android_external_chromium-webview_prebuilt_arm64.git "$project"
+          git -C "$project" fetch --no-tags --depth 1 origin "$revision"
+          git -C "$project" checkout --detach "$revision"
+          test "$(git -C "$project" rev-parse HEAD)" = "$revision"
+          test "$(git -C "$project" rev-parse HEAD:webview.apk)" = 7c4d3ca737b0559a5a248d5124adae14aba21ce0
+          test "$(git -C "$project" show HEAD:webview.apk | sed -n 's/^size //p')" = 260835655
+          test "$(git -C "$project" show HEAD:webview.apk | sed -n 's/^oid sha256://p')" = 1d2f61832b2596b0046cb82cf3634609ea866098d097a83fac27c35272ac726a
+          timeout 180s git -C "$project" lfs fetch --include=webview.apk --exclude= origin "$revision"
+      - name: Actual network-isolated local checkout and payload verification
+        run: |
+          set -euo pipefail
+          project="$RUNNER_TEMP/webview-arm64"
+          revision=5de662a4d42b57a2efe4114e499d38fa3ce41f9d
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+          timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --seconds 170 --max-lfs-bytes 260835655
+          test "$(stat -c %s "$project/webview.apk")" = 260835655
+          test "$(sha256sum "$project/webview.apk" | cut -d' ' -f1)" = 1d2f61832b2596b0046cb82cf3634609ea866098d097a83fac27c35272ac726a
+          git -C "$project" show HEAD:webview.apk > "$project/webview.apk"
+          if timeout 30s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --check-only --seconds 25 --max-lfs-bytes 260835655; then
+            echo "ERROR: unresolved LFS pointer admitted" >&2
+            exit 1
+          fi
+          timeout 180s "${offline[@]}" python3 "$PWD/tools/modal_offline_repo.py" --lfs-project "$project" --project-revision "$revision" --seconds 170 --max-lfs-bytes 260835655
+          echo ACTUAL_PINNED_WEBVIEW_OFFLINE_MATERIALIZATION_AND_POINTER_REJECTION_PASS

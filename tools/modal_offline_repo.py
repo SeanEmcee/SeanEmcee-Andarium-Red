@@ -1,0 +1,269 @@
+"""Actual offline synchronization and LFS admission for an initialized candidate.
+
+No allocation, original producer patch, prepared marker or compile admission.
+Only use on an exclusive disposable writable candidate with outbound network
+blocked by the executor and an external hard timeout. A failure rejects the
+whole candidate. This verifies an existing initialized Repo control checkout;
+it does not synthesize .repo or claim a new network-free repo init.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from time import monotonic
+import xml.etree.ElementTree as ET
+
+from modal_existing_input_evidence import CAP, pins
+from modal_restored_base_verify import verify_projects
+
+MANIFEST_COMMIT = 'b51a0c449a3279ca55fb6d4d91d2143e42e2fff5'
+MANIFEST_TREE = 'c000d649707d0689e3cc05dbdc2c09971409cb86'
+KERNARIUM = 'fbe12ee72d195f0241c4fc24090a98b259026604'
+HEX40 = re.compile(r'[0-9a-f]{40}')
+POINTER = re.compile(rb'version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize (0|[1-9][0-9]*)\n')
+LFS_LINE = re.compile(rb'([0-9a-f]{64}) ([*-]) (.+)')
+MAX_REPORT = 8 * 1024**2
+
+
+class Guard:
+    def __init__(self, seconds, max_lfs_bytes):
+        if type(seconds) is not int or not 0 < seconds <= 1800:
+            raise ValueError('invalid phase deadline')
+        if type(max_lfs_bytes) is not int or not 0 < max_lfs_bytes <= 1024**3 * 64:
+            raise ValueError('invalid LFS payload reservation')
+        self.deadline = monotonic() + seconds
+        self.limit = max_lfs_bytes
+        self.bytes = 0
+        self.files = 0
+        self.env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+        self.env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+                        GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1',
+                        GIT_TERMINAL_PROMPT='0', GIT_LFS_SKIP_SMUDGE='1',
+                        GIT_OPTIONAL_LOCKS='0')
+
+    def remaining(self):
+        left = self.deadline-monotonic()
+        if left <= 0:
+            raise TimeoutError('offline phase deadline reached')
+        return left
+
+    def run(self, cwd, *args, cap=MAX_REPORT):
+        with tempfile.TemporaryFile() as report:
+            subprocess.run(args,cwd=cwd,env=self.env,stdin=subprocess.DEVNULL,
+                           stdout=report,check=True,timeout=self.remaining())
+            if report.tell()>cap:
+                raise ValueError('offline command report exceeded bound')
+            report.seek(0)
+            data=report.read(cap+1)
+        self.remaining()
+        return data
+
+    def git(self, cwd, *args, **kw):
+        return self.run(cwd,'git',*args,**kw)
+
+
+def real_directory(path):
+    if not path.is_absolute() or path.is_symlink() or not path.is_dir() or path.resolve(strict=True)!=path:
+        raise ValueError('missing or redirected directory: '+str(path))
+    return path
+
+
+def check_git_root(guard, path, boundary, revision, tree=None):
+    real_directory(path)
+    if not HEX40.fullmatch(revision) or (tree is not None and not HEX40.fullmatch(tree)):
+        raise ValueError('independent Git identity required')
+    lines=guard.git(path,'rev-parse','--path-format=absolute','--show-toplevel',
+                    '--absolute-git-dir','--git-common-dir','HEAD','HEAD^{tree}').decode().splitlines()
+    if (len(lines)!=5 or Path(lines[0]).resolve(strict=True)!=path or
+        any(not Path(x).resolve(strict=True).is_relative_to(boundary) for x in lines[1:3]) or
+        lines[3]!=revision or (tree is not None and lines[4]!=tree)):
+        raise ValueError('Git root or independent revision/tree mismatch: '+str(path))
+    if guard.git(path,'status','--porcelain','--untracked-files=normal'):
+        raise ValueError('dirty Git checkout: '+str(path))
+
+
+def lfs_entries(guard, project):
+    raw=guard.git(project,'lfs','ls-files','--long','--include=','--exclude=','HEAD')
+    entries=[]
+    seen=set()
+    for line in raw.splitlines():
+        m=LFS_LINE.fullmatch(line)
+        if m is None:
+            raise ValueError('unrecognized LFS listing')
+        oid=m[1].decode('ascii')
+        name=m[3].decode('utf-8',errors='strict')
+        rel=PurePosixPath(name)
+        if (rel.is_absolute() or not name or any(x in ('','.','..') for x in name.split('/')) or
+            name in seen or '\x00' in name):
+            raise ValueError('invalid LFS path')
+        seen.add(name)
+        obj='HEAD:'+name
+        size_raw=guard.git(project,'cat-file','-s',obj,cap=64).strip()
+        if not size_raw.isdigit() or not 0<int(size_raw)<=1024:
+            raise ValueError('LFS listing does not identify a bounded pointer')
+        pointer=guard.git(project,'cat-file','blob',obj,cap=1024)
+        p=POINTER.fullmatch(pointer)
+        if p is None or p[1].decode('ascii')!=oid:
+            raise ValueError('LFS pointer identity mismatch')
+        size=int(p[2])
+        if guard.bytes+size>guard.limit:
+            raise ValueError('LFS payload reservation exceeded')
+        guard.bytes+=size
+        entries.append((name,oid,size))
+    return entries
+
+
+def verify_lfs(guard, project, *, materialize):
+    entries=lfs_entries(guard,project)
+    if not entries:
+        return 0
+    if materialize:
+        guard.git(project,'lfs','install','--local')
+        guard.git(project,'lfs','checkout')
+    # Verify the local LFS object store AND the actual working file, not just
+    # the ls-files marker (which does not prove hash equality).
+    guard.git(project,'lfs','fsck','--objects','--pointers','HEAD')
+    for name,oid,size in entries:
+        target=project/name
+        if target.resolve(strict=True)!=target or target.is_symlink():
+            raise ValueError('redirected LFS payload')
+        fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as f:
+            initial=os.fstat(f.fileno())
+            if not stat.S_ISREG(initial.st_mode) or initial.st_size!=size:
+                raise ValueError('unmaterialized or wrong-size LFS payload: '+name)
+            h=hashlib.sha256()
+            left=size
+            while left:
+                guard.remaining()
+                block=f.read(min(left,1024**2))
+                if not block:
+                    raise ValueError('truncated LFS payload')
+                left-=len(block)
+                h.update(block)
+            final=os.fstat(f.fileno())
+            if f.read(1) or h.hexdigest()!=oid or (initial.st_size,initial.st_mtime_ns,initial.st_ctime_ns)!=(final.st_size,final.st_mtime_ns,final.st_ctime_ns):
+                raise ValueError('LFS payload digest or stability mismatch: '+name)
+        guard.files+=1
+    print('LFS_PROJECT_VERIFIED path='+project.name+' files='+str(len(entries)),flush=True)
+    return len(entries)
+
+
+def read_bounded_file(path, cap):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('missing regular control file')
+    with path.open('rb') as f:
+        data=f.read(cap+1)
+    if not data or len(data)>cap:
+        raise ValueError('control file outside size bound')
+    return data
+
+
+def manifest_map(raw):
+    if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
+        raise ValueError('unexpected XML declaration')
+    result={}
+    for p in ET.fromstring(raw).iter('project'):
+        name=p.get('path') or p.get('name')
+        if not name or name in result:
+            raise ValueError('duplicate or missing Repo project')
+        result[name]=p.get('revision','')
+    return result
+
+
+def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes):
+    guard=Guard(seconds,max_lfs_bytes)
+    real_directory(aosp)
+    real_directory(kernarium)
+    check_git_root(guard,kernarium,kernarium,KERNARIUM)
+    control=real_directory(aosp/'.repo')
+    manifests=real_directory(control/'manifests')
+    code=real_directory(control/'repo')
+    check_git_root(guard,manifests,control,MANIFEST_COMMIT,MANIFEST_TREE)
+    check_git_root(guard,code,control,repo_revision,repo_tree)
+    manifest_link=control/'manifest.xml'
+    if not manifest_link.is_file() or not manifest_link.resolve(strict=True).is_relative_to(manifests):
+        raise ValueError('Repo manifest link outside verified control checkout')
+    launcher=code/'repo'
+    if launcher.is_symlink() or not launcher.is_file():
+        raise ValueError('pinned Repo launcher absent')
+    base=kernarium/'android/lineage-24/metadata/base-manifest.xml'
+    expected=pins(read_bounded_file(base,CAP))
+    # Verify exact original rendered pin manifest, publish only into the
+    # disposable initialized candidate; never regenerate existing mismatches.
+    local=control/'local_manifests'
+    if local.exists() or local.is_symlink():
+        real_directory(local)
+    else:
+        local.mkdir(mode=0o700)
+    pin=local/'pin.xml'
+    with tempfile.TemporaryDirectory(prefix='.pin-render-',dir=control) as temp:
+        generated=Path(temp)/'pin.xml'
+        guard.run(kernarium,sys.executable,'-B',str(kernarium/'android/lineage-24/tools/render-pin-manifest.py'),
+                  '--base-manifest',str(base),'--output',str(generated))
+        desired=read_bounded_file(generated,CAP)
+        if pin.exists() or pin.is_symlink():
+            if read_bounded_file(pin,CAP)!=desired:
+                raise ValueError('existing local pin manifest differs')
+        else:
+            os.link(generated,pin,follow_symlinks=False)
+    # Other local manifest fragments could change project remotes or copy/link
+    # rules without changing a HEAD. Reject rather than infer equivalence.
+    if set(local.iterdir())!={pin}:
+        raise ValueError('unreviewed local manifest fragments')
+    def repo(*args):
+        return guard.run(aosp,sys.executable,'-B',str(launcher),*args)
+    current=manifest_map(repo('manifest'))
+    if set(current)!=set(expected):
+        raise ValueError('effective Repo project set differs')
+    # Pre-sync check ensures no absent or redirected checkout, including
+    # exact pinned commit objects. The initial snapshot is never mutated.
+    verify_projects(aosp,expected,timeout=min(1800,guard.remaining()))
+    # Check original cleanliness before local sync. No forced checkout.
+    for path in expected:
+        if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):
+            raise ValueError('dirty source project: '+path)
+    print('OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',flush=True)
+    repo('sync','--local-only','--no-manifest-update','--detach','--fail-fast','-j','4')
+    if manifest_map(repo('manifest','-r'))!=expected:
+        raise ValueError('post-sync pinned manifest differs')
+    verify_projects(aosp,expected,timeout=min(1800,guard.remaining()))
+    print('OFFLINE_REAL_REPO_LOCAL_SYNC_AND_PINS_PASS',flush=True)
+    # Scan every pinned project, not just .lfsconfig paths, and fail on any
+    # absent pointer/object/payload. Full scan time is not yet qualified.
+    for path in expected:
+        verify_lfs(guard,aosp/path,materialize=True)
+    guard.run(kernarium,'sh',str(kernarium/'android/lineage-24/build/preflight.sh'),
+              '--aosp-source',str(aosp),'--source-only')
+    print('OFFLINE_LFS_FILES_VERIFIED='+str(guard.files),flush=True)
+    print('OFFLINE_LFS_BYTES_VERIFIED='+str(guard.bytes),flush=True)
+    print('OFFLINE_CONTROL_SYNC_LFS_AND_ORIGINAL_PREFLIGHT_PASS; NO_PREPARED_MARKER',flush=True)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--aosp',type=Path)
+    p.add_argument('--kernarium',type=Path)
+    p.add_argument('--repo-revision')
+    p.add_argument('--repo-tree')
+    p.add_argument('--lfs-project',type=Path)
+    p.add_argument('--project-revision')
+    p.add_argument('--check-only',action='store_true')
+    p.add_argument('--seconds',type=int,required=True)
+    p.add_argument('--max-lfs-bytes',type=int,required=True)
+    a=p.parse_args()
+    if a.lfs_project is not None and a.project_revision and not any((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)):
+        guard=Guard(a.seconds,a.max_lfs_bytes)
+        check_git_root(guard,a.lfs_project,a.lfs_project,a.project_revision)
+        if not verify_lfs(guard,a.lfs_project,materialize=not a.check_only):
+            raise ValueError('expected actual LFS files absent')
+        print('ACTUAL_LFS_PAYLOAD_VERIFIED files='+str(guard.files)+' bytes='+str(guard.bytes),flush=True)
+    elif all((a.aosp,a.kernarium,a.repo_revision,a.repo_tree)) and not any((a.lfs_project,a.project_revision,a.check_only)):
+        offline_sync(a.aosp,a.kernarium,a.repo_revision,a.repo_tree,a.seconds,a.max_lfs_bytes)
+    else:
+        p.error('choose full initialized candidate offline sync or actual single-project LFS verification')
