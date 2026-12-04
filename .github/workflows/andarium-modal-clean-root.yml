@@ -1,0 +1,45 @@
+name: Andarium Red - actual exact clean Debian root input
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-modal-clean-root.yml','docs/modal-root-ingress-owner-evidence.json']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  root:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preserve exact producer and accepted input transport
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 9b95f83f0ead8e87f74ac9fa23ad8cd2bbee8aa3 HEAD -- tools/modal_offline_host.sh tools/modal_offline_kernel.py tools/modal_dependency_ingress.py tools/modal_offline_repo.py tools/modal_offline_producer.py tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py
+          python3 -m py_compile tools/modal_clean_host_root.py tools/modal_changed_layer.py tools/modal_retained_prepare.py
+      - name: Acquire the actual pinned OCI root through its digest chain
+        run: |
+          set -euo pipefail
+          timeout 120s python3 -B tools/modal_clean_host_root.py acquire --root "$RUNNER_TEMP/clean-root-input" --seconds 110
+      - name: Extract actual root and verify its exact dpkg baseline in isolated chroot
+        run: |
+          set -euo pipefail
+          timeout 120s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/modal_clean_host_root.py" stage --root "$RUNNER_TEMP/clean-root-input" --destination "$RUNNER_TEMP/clean-root" --seconds 110
+      - name: Explicitly stop before any provider write unless separately reviewed current evidence exists
+        run: |
+          set -euo pipefail
+          if [[ ! -f docs/modal-root-ingress-owner-evidence.json ]]; then
+            echo 'EXACT_ROOT_INPUT_QUALIFIED_LOCAL_ONLY; NO_PROVIDER_WRITE'
+          else
+            echo 'Root upload requires independent actual receipt and separately admitted one-shot execution; no automatic provider write from qualification'
+          fi

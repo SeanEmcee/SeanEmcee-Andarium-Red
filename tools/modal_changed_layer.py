@@ -252,6 +252,55 @@ def capture(store,generation,ident,image,size,reserved,deadline):
     return result
 
 
+def publish_detached(mount,generation,ident,image,size,limits,commit_seconds,deadline):
+    """Persist only the detached layer using a scoped exclusive writer.
+
+    Controller must keep this mount inaccessible to producer processes,
+    enforce provider hard deadline and independently authenticate every
+    remote chunk after commit. No success or compile admission from sync.
+    """
+    from modal_checkpoint_transport import CHUNK, MANIFEST_CAP
+    limits.validate()
+    identity(ident)
+    if limits.payload!=size or limits.expanded!=size:
+        raise ValueError('layer reservation does not match fixed image')
+    if type(commit_seconds) is not int or not 0<commit_seconds<limits.publish_seconds:
+        raise ValueError('explicit layer commit window required')
+    real_directory(mount)
+    if not mounted(mount) or os.statvfs(mount).f_flag & os.ST_RDONLY:
+        raise ValueError('exclusive writable scoped checkpoint mount required')
+    nonoverlap(mount,image)
+    # A detached image must not have any loop attachment in this guest.
+    if run(deadline,'losetup','-j',str(image)).strip():
+        raise ValueError('layer image still attached')
+    run(deadline,'e2fsck','-fn',str(image))
+    end=min(deadline,monotonic()+limits.publish_seconds)
+    # The reservation already includes full publish/readback rate evidence.
+    # Reserve commit time inside the same absolute deadline.
+    from dataclasses import replace
+    replace(limits,publish_seconds=limits.publish_seconds-commit_seconds).validate()
+    if os.statvfs(mount).f_bavail*os.statvfs(mount).f_frsize<limits.remote_bytes:
+        raise ValueError('actual scoped storage headroom insufficient')
+    with ScopedMountStore(mount,generation,limits.remote_bytes) as store:
+        seal=capture(store,generation,ident,image,size,limits.remote_bytes,end-commit_seconds)
+    run(end,'sync',str(mount))
+    remaining(end)
+    return seal
+
+
+def verify_remote_layer(store,generation,ident,seal,size,deadline):
+    """Independent full readback of the sealed layer, no source copy."""
+    size_ok(size)
+    h=hashlib.sha256()
+    count=0
+    for block in verified_chunks(DeadlineStore(store,deadline),generation,ident,seal,size):
+        count+=len(block)
+        h.update(block)
+    if count!=size or h.hexdigest()!=ident['prepared_source_sha256']:
+        raise ValueError('persistent changed-layer readback mismatch')
+    return count
+
+
 def recover(store,generation,ident,seal,image,size,deadline):
     """Restore only the changed layer, not a source tree. Never auto-activate."""
     identity(ident)

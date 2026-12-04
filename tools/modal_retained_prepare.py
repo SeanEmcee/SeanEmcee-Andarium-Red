@@ -201,6 +201,13 @@ def prepare(root,donor,red,kernarium,kernel,proof,seconds,max_lfs_bytes,max_git_
             os.fsync(f.fileno())
         detach(backing,AOSP,image,size,guard.deadline)
         seal=hash_image(image,size,guard.deadline)
+        # The external persistence controller consumes this actual identity,
+        # never a fabricated marker or inferred host package state.
+        from modal_checkpoint_transport import PINS as CHECKPOINT_PINS, identity
+        ident=CHECKPOINT_PINS|{'phase':'source-prepared','prepared_source_sha256':seal,
+              'kernel_sha256':KERNEL_SHA,'toolchain_sha256':host_seal}
+        identity(ident)
+        print('PREPARED_CHANGED_LAYER_IDENTITY='+encode(ident).decode().strip(),flush=True)
         print('PREPARED_CHANGED_LAYER_DETACHED_SHA256='+seal,flush=True)
         print('PREPARED_CHANGED_LAYER_BYTES='+str(size),flush=True)
         print('NO_REMOTE_PERSISTENCE_OR_COMPILE_ADMISSION',flush=True)
