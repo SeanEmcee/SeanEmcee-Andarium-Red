@@ -96,6 +96,7 @@ def fixture(mode):
     dash=dashboard();now=datetime.fromisoformat(dash['observed_utc'])
     tx.evidence=make_window(dash,now,now+timedelta(seconds=1600))
     tx.duration=1600;tx.deadline=monotonic()+1590
+    tx.initial=Decimal('1.95932453')
     tx.estimate=Decimal('1.33603200')
     rates={'cpu_hour_cost_sandbox':Decimal('0.141912'),'mem_gib_hour_cost_sandbox':Decimal('0.024012'),
            'egress_gib_cost':Decimal('0.04'),'volume_storage_gib_month_cost':Decimal('0.09')}

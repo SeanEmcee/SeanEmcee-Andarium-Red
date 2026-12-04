@@ -247,6 +247,11 @@ def launch(tx,root,env,*,fetch=github_json):
         raise
     # A successful provider/byte verification is not final dashboard
     # acceptance. Do NOT emit RECOVERY_RECEIPT_PINS or approve compilation.
+    scope={'source':tx.source,'generation':GEN,'volume_id':tx.volume_id,
+           'writer_id':sid,'capacity':vars(tx.plan),'window':tx.evidence,
+           'initial_meter_usd':str(tx.initial),'compute_reserve_usd':str(tx.estimate),
+           'completed_utc':datetime.now(timezone.utc).isoformat()}
+    print('COMPACT_PREPARATION_SCOPE='+encode(scope).decode().strip(),flush=True)
     print('COMPACT_PREPARATION_FORENSIC_PINS='+encode(pins).decode().strip(),flush=True)
     print('FINAL_DASHBOARD_CAPACITY_ACCEPTANCE_REQUIRED; NO_RECOVERY_ACTIVATION',flush=True)
     return pins

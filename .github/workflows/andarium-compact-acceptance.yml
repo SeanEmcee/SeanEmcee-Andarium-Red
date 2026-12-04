@@ -1,0 +1,37 @@
+name: Andarium Red - read-only final compact acceptance
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['docs/modal-compact-final-dashboard.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  accept:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install reviewed SDK
+        run: |
+          set -euo pipefail
+          python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          python -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Authenticate completed compact checkpoint and final workspace observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: timeout 150s python3 -B tools/modal_compact_acceptance.py

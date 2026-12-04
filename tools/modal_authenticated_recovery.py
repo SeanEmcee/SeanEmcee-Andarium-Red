@@ -49,13 +49,19 @@ def github_read(path,cap,deadline):
     return p.stdout
 
 
-def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,*,fetch=github_read,compact_cap=None):
+def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,*,fetch=github_read,compact_cap=None,acceptance_run=None,acceptance_source=None):
     """Authenticate successful exact run/job and return existing restore gate input.
 
     The caller supplies the independently reviewed source SHA and run ID,
     and a bounded reader of the exact retained candidate receipts. This is
     not full payload readback or a substitute for fresh restore authorization.
     """
+    if generation=='layer-compact-dedup-20261204-preparation-once':
+        from modal_compact_acceptance import authenticate_compact
+        return authenticate_compact(run_id,source,generation,ident,seal,size,read_receipt,deadline,
+            acceptance_run=acceptance_run,acceptance_source=acceptance_source,compact_cap=compact_cap,fetch=fetch)
+    if acceptance_run is not None or acceptance_source is not None:
+        raise ValueError('compact acceptance is not legacy recovery authority')
     if type(run_id) is not int or run_id<=0 or not isinstance(source,str) or not re.fullmatch(r'[0-9a-f]{40}',source):
         raise ValueError('explicit reviewed workflow and source required')
     prefix(generation)
