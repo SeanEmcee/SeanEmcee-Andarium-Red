@@ -1,0 +1,52 @@
+name: Andarium Red - single preparation controller source admission
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-preparation-source-admission.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected source, verify new controller syntax and staged import closure
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 4265ce877aabc56354e145517d89eff7da6789b7 HEAD -- tools/modal_checkpoint_transport.py tools/modal_checkpoint_transaction.py tools/modal_changed_layer.py tools/modal_dependency_ingress.py tools/modal_clean_host_root.py tools/modal_offline_repo.py tools/modal_offline_host.sh tools/modal_offline_kernel.py tools/modal_auxiliary_pack.py tools/modal_companion_sources.py
+          python3 -B - <<'PY'
+          import ast, io, pathlib, tempfile, shutil, sys, subprocess
+          from datetime import datetime, timezone, timedelta
+          sys.path.insert(0,'tools')
+          import modal_prepare_once as m
+          here=pathlib.Path('tools')
+          tree=ast.parse((here/'modal_prepare_once.py').read_text())
+          fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='stage_tools')
+          names=next(ast.literal_eval(n.value) for n in fn.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='names' for t in n.targets))
+          with tempfile.TemporaryDirectory() as t:
+              for name in names:
+                  shutil.copyfile(here/name,pathlib.Path(t)/name)
+                  if name.endswith('.py'):
+                      compile((here/name).read_text(),name,'exec')
+              subprocess.run([sys.executable,'-B','-c','import modal_prepare_guest; import modal_isolated_prepare'],cwd=t,check=True)
+          now=datetime(2026,12,4,4,12,tzinfo=timezone.utc)
+          ev={'observed_utc':now.isoformat()}
+          assert m.authorized_duration(ev,now)==1710
+          assert m.authorized_duration(ev,now+timedelta(minutes=5))==1410
+          for offset in (-1,16,31):
+              try: m.authorized_duration(ev,now+timedelta(minutes=offset))
+              except ValueError: pass
+              else: raise AssertionError('unreviewed window accepted')
+          raw=io.BufferedReader(m.Stream(iter([b'ab',b'cdef',b'ghi'])))
+          assert raw.read(4)==b'abcd' and raw.read(4)==b'efgh' and raw.read()==b'i'
+          print('SINGLE_VM_CONTROLLER_STAGED_IMPORT_AND_DEADLINE_CONTRACT_PASS; NO_PROVIDER_ACCESS')
+          PY

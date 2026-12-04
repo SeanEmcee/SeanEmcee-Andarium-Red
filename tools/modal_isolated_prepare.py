@@ -103,8 +103,8 @@ def inside(seconds,lfs,git,*,verify=False):
     kernarium=COMPANIONS/'Kernarium'
     kernel=COMPANIONS/'kernel'
     proof=COMPANIONS/'proof'
-    check_git_root(guard,red,red,PINS['red'])
     if not verify:
+        check_git_root(guard,red,red,PINS['red'])
         check_git_root(guard,kernarium,kernarium,PINS['kernarium'])
     # Verify actual installed package versions from each sealed donor .deb,
     # not merely availability of commands or the caller's receipt.
@@ -165,32 +165,27 @@ def run_isolated(hostroot,candidate,companions,deps,donor,prep_end,lfs,git,*,ver
         raise
 
 
-def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,mount,
-               generation,limits,commit_seconds,seconds,lfs,git,*,companion_donor=None):
-    """Stage exact local companions or verify already staged immutable pins."""
-    if not 0<seconds<=1800:
-        raise ValueError('invalid total provider phase deadline')
-    deadline=monotonic()+seconds
-    limits.validate()
-    if not generation.startswith('layer-') or limits.payload!=limits.expanded:
-        raise ValueError('invalid fixed changed-layer reservation')
-    prep_end=deadline-limits.publish_seconds
+def prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,donor,
+                     size,prep_end,lfs,git,*,companion_donor=None):
+    """Prepare and detach one bounded image; no persistence access required."""
     remaining(prep_end)
     if candidate!=CANDIDATE or os.geteuid()!=0:
         raise ValueError('exact exclusive source guest required')
-    nonoverlap(root_input,hostroot,lower,image,backing,candidate,deps,donor,mount)
-    if not mounted(mount) or os.statvfs(mount).f_flag & os.ST_RDONLY or any(mount.iterdir()):
-        raise ValueError('exclusive empty publication mount required')
+    writable=(hostroot,image,backing,candidate)
+    nonoverlap(*writable,root_input,lower,deps,donor)
+    if any(not os.statvfs(p).f_flag & os.ST_RDONLY for p in (root_input,lower,deps,donor)):
+        raise ValueError('all original inputs must be read-only')
     if inspect_mount(deps)!=BASELINE:
         raise ValueError('host input baseline drift')
-    validate_preparation_layer(lower,image,backing,candidate,limits.payload,prep_end,lfs,git)
+    validate_preparation_layer(lower,image,backing,candidate,size,prep_end,lfs,git)
     companions=real_directory(backing/'companions')
     if companion_donor is not None:
-        nonoverlap(companion_donor,root_input,hostroot,lower,image,backing,candidate,deps,donor,mount)
+        nonoverlap(companion_donor,*writable)
+        # Immutable inputs may share a common read-only Volume ancestor.
         from modal_companion_sources import stage_retained
         stage_retained(companion_donor,companions,prep_end)
         # Staging consumes capacity: recheck before actual producer admission.
-        validate_preparation_layer(lower,image,backing,candidate,limits.payload,prep_end,lfs,git)
+        validate_preparation_layer(lower,image,backing,candidate,size,prep_end,lfs,git)
     guard=Guard(max(1,int(remaining(prep_end))),lfs)
     for name,pin in (('producer',PINS['red']),('Kernarium',PINS['kernarium'])):
         check_git_root(guard,companions/name,companions/name,pin)
@@ -205,11 +200,27 @@ def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,moun
             'kernel_archive_sha256':KERNEL_SHA,'host_package_state_sha256':host}:
         raise ValueError('prepared input receipt differs')
     # Namespace PID 1 exited; all inner mounts and processes are gone.
-    detach(backing,candidate,image,limits.payload,prep_end)
-    ident=PINS|{'phase':'source-prepared','prepared_source_sha256':hash_image(image,limits.payload,prep_end),
+    detach(backing,candidate,image,size,prep_end)
+    ident=PINS|{'phase':'source-prepared','prepared_source_sha256':hash_image(image,size,prep_end),
                 'kernel_sha256':KERNEL_SHA,'toolchain_sha256':host}
     identity(ident)
     print('ACTUAL_DETACHED_LAYER_IDENTITY='+encode(ident).decode().strip(),flush=True)
+    return ident
+
+def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,mount,
+               generation,limits,commit_seconds,seconds,lfs,git,*,companion_donor=None):
+    if not 0<seconds<=1800:
+        raise ValueError('invalid total provider phase deadline')
+    deadline=monotonic()+seconds
+    limits.validate()
+    if not generation.startswith('layer-') or limits.payload!=limits.expanded:
+        raise ValueError('invalid fixed changed-layer reservation')
+    nonoverlap(mount,root_input,hostroot,lower,image,backing,candidate,deps,donor)
+    if not mounted(mount) or os.statvfs(mount).f_flag & os.ST_RDONLY or any(mount.iterdir()):
+        raise ValueError('exclusive empty publication mount required')
+    ident=prepare_detached(root_input,hostroot,lower,image,backing,candidate,deps,donor,
+                           limits.payload,deadline-limits.publish_seconds,lfs,git,
+                           companion_donor=companion_donor)
     seal=publish_detached(mount,generation,ident,image,limits.payload,limits,commit_seconds,deadline)
     print('LAYER_LOCAL_COMMIT_SEAL='+seal,flush=True)
     print('INDEPENDENT_PROVIDER_READBACK_AND_RESTORE_REQUIRED; NO_COMPILE_ADMISSION',flush=True)

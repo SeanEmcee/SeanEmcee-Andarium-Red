@@ -1,0 +1,35 @@
+name: Andarium Red - single authorized preparation VM
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['docs/modal-preparation-owner-evidence.json']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify original source and exact authorized revision
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 -m py_compile tools/modal_prepare_guest.py tools/modal_prepare_once.py tools/modal_isolated_prepare.py tools/modal_offline_producer.py
+      - run: python -m pip install -q modal==1.6.4
+      - name: Single conditional preparation and bounded persistence
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: timeout --signal=TERM --kill-after=15s 1900s python3 -B tools/modal_prepare_once.py --once

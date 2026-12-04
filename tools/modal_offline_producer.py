@@ -100,7 +100,14 @@ def derive(red, helper):
 
 def derive_restored_verifier(red,guard):
     """Exact original prepared-source branch; cut before compilation."""
-    check_git_root(guard,red,red,RED)
+    real_directory(red)
+    rows=guard.git(red,'rev-parse','--path-format=absolute','--show-toplevel',
+                   '--absolute-git-dir','--git-common-dir','HEAD','HEAD^{tree}').decode().splitlines()
+    if (len(rows)!=5 or Path(rows[0]).resolve(strict=True)!=red or
+        any(not Path(p).resolve(strict=True).is_relative_to(red) for p in rows[1:3]) or
+        rows[3]!=RED or rows[4]!='5184e035443a9f51e3b192e10a35d668710e2c32' or
+        guard.git(red,'status','--porcelain','--untracked-files=no')):
+        raise ValueError('restored producer tracked source identity mismatch')
     original=red/REL
     raw=guard.git(red,'cat-file','blob','HEAD:'+REL)
     blob=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
