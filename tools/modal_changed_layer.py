@@ -171,11 +171,23 @@ def allocate(image,size,deadline):
         raise ValueError('insufficient fixed layer disk reserve')
     fd=os.open(image,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
-        os.ftruncate(fd,size)
-    finally:
-        os.close(fd)
-    # Zero initialize inode tables now; no delayed initialization during capture.
-    run(deadline,'mkfs.ext4','-q','-F','-E','lazy_itable_init=0,lazy_journal_init=0',str(image))
+        try:
+            remaining(deadline)
+            # Reserve actual outer filesystem blocks before exposing an ext4
+            # upper layer. A sparse logical size is not a disk reservation.
+            os.posix_fallocate(fd,0,size)
+            os.fsync(fd)
+            remaining(deadline)
+        finally:
+            os.close(fd)
+        # mkfs discard can punch holes in an otherwise reserved image.
+        run(deadline,'mkfs.ext4','-q','-F','-E',
+            'nodiscard,lazy_itable_init=0,lazy_journal_init=0',str(image))
+        allocated_image(image,size)
+        remaining(deadline)
+    except BaseException:
+        image.unlink()
+        raise
 
 
 def image_check(image,size):
@@ -183,6 +195,13 @@ def image_check(image,size):
     st=image.lstat()
     if image.resolve(strict=True)!=image or not stat.S_ISREG(st.st_mode) or st.st_size!=size or st.st_nlink!=1:
         raise ValueError('layer image size/type/identity mismatch')
+
+
+def allocated_image(image,size):
+    """Require actual block allocation, not a sparse logical file length."""
+    image_check(image,size)
+    if image.stat().st_blocks*512<size:
+        raise ValueError('fixed layer backing blocks are not fully reserved')
 
 
 def attach(lower,image,backing,merged,size,deadline,*,fresh):
@@ -261,7 +280,7 @@ def validate_preparation_layer(lower,image,backing,merged,size,deadline,
     a separate underlying guest reserve. The ext4 capacity is the hard
     changed-data bound; preparation that cannot fit is rejected.
     """
-    image_check(image,size)
+    allocated_image(image,size)
     for p in (lower,backing,merged,backing/'upper',backing/'work',backing/'companions'):
         real_directory(p)
     nonoverlap(lower,image,backing,merged)
@@ -417,6 +436,7 @@ def recover(store,generation,ident,seal,image,size,deadline):
                 total+=len(b)
             f.flush()
             os.fsync(f.fileno())
+        allocated_image(image,size)
         if total!=size or hash_image(image,size,deadline)!=ident['prepared_source_sha256']:
             raise ValueError('restored changed-layer identity mismatch')
         run(deadline,'e2fsck','-fn',str(image))

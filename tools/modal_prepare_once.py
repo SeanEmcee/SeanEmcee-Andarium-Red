@@ -213,7 +213,8 @@ def stage_tools(sb,end):
            'modal_retained_prepare.py','modal_offline_repo.py','modal_offline_producer.py',
            'modal_offline_kernel.py','modal_offline_host.sh','modal_auxiliary_pack.py',
            'modal_restored_base_verify.py','modal_vm_qualification.py','modal_qualification_budget.py',
-           'modal_companion_sources.py','modal_auxiliary_materialize.py')
+           'modal_companion_sources.py','modal_auxiliary_materialize.py',
+           'modal_qualification_admission.py')
     used=0
     for name in names:
         p=here/name

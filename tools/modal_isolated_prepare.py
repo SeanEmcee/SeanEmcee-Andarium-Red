@@ -19,7 +19,8 @@ from modal_changed_layer import (attach, detach, validate_preparation_layer,
                                  hash_image, publish_detached, remaining,
                                  real_directory, mounted, nonoverlap, GIB)
 from modal_checkpoint_transaction import Reservation
-from modal_checkpoint_transport import PINS, identity
+from modal_checkpoint_transport import PINS, identity, prefix, SHA
+from modal_qualification_admission import ROOT_IMAGE
 from modal_clean_host_root import stage, BASELINE
 from modal_dependency_ingress import HOST_SEAL, encode
 from modal_retained_prepare import inspect_mount, SEAL, AUX_BYTES, AUX_SEAL
@@ -237,8 +238,64 @@ def controller(root_input,hostroot,lower,image,backing,candidate,deps,donor,moun
     return ident,seal
 
 
+def verify_recovery_receipts(generation,ident,seal,size,evidence):
+    """Verify raw receipts against independently trusted successful-run pins.
+
+    Caller must authenticate the successful workflow and obtain its trusted
+    pins outside the candidate store. Matching hashes alone cannot establish
+    workflow success, provider durability, or compilation eligibility.
+    """
+    identity(ident)
+    prefix(generation)
+    if (not generation.startswith('layer-') or generation in
+        ('layer-20261204-preparation-once','layer-20261204-preparation-corrected-once')
+        or ident.get('phase')!='source-prepared' or ident['kernel_sha256']!=KERNEL_SHA):
+        raise ValueError('generation not eligible for original source recovery')
+    if type(size) is not int or not 0<size<=8*GIB or not isinstance(seal,str) or not SHA.fullmatch(seal):
+        raise ValueError('invalid recovery size or seal')
+    if not isinstance(evidence,dict) or set(evidence)!={
+        'source','attempt_sha256','result_sha256','attempt','result'}:
+        raise ValueError('independently authenticated completion receipt required')
+    source=evidence['source']
+    if not isinstance(source,str) or len(source)!=40 or any(c not in '0123456789abcdef' for c in source):
+        raise ValueError('invalid independently reviewed source revision')
+    def checked(key,cap):
+        raw=evidence[key]
+        pin=evidence[key+'_sha256']
+        if (not isinstance(raw,bytes) or not 0<len(raw)<=cap or
+            not isinstance(pin,str) or not SHA.fullmatch(pin) or
+            hashlib.sha256(raw).hexdigest()!=pin):
+            raise ValueError('independent recovery receipt seal mismatch: '+key)
+        obj=json.loads(raw)
+        if not isinstance(obj,dict) or encode(obj)!=raw:
+            raise ValueError('noncanonical recovery receipt: '+key)
+        return obj
+    attempt=checked('attempt',4096)
+    result=checked('result',8192)
+    if (set(attempt)!={'source','snapshot','root','timeout','max_credit_usd',
+                      'layer_bytes','generation','compute_ceiling_usd'} or
+        attempt['source']!=source or attempt['snapshot']!=PINS['snapshot'] or
+        attempt['root']!=ROOT_IMAGE or attempt['generation']!=generation or
+        type(attempt['layer_bytes']) is not int or attempt['layer_bytes']!=size or
+        type(attempt['timeout']) is not int or not 900<=attempt['timeout']<=1800 or
+        attempt['max_credit_usd']!='3'):
+        raise ValueError('preparation attempt identity differs')
+    from decimal import Decimal, InvalidOperation
+    try:
+        ceiling=Decimal(attempt['compute_ceiling_usd'])
+    except (InvalidOperation,TypeError,ValueError):
+        raise ValueError('invalid compute ceiling') from None
+    if not isinstance(attempt['compute_ceiling_usd'],str) or not ceiling.is_finite() or not 0<ceiling<=Decimal('1.5'):
+        raise ValueError('invalid compute ceiling')
+    if (result!={'generation':generation,'identity':ident,'manifest_sha256':seal,
+                 'verified_bytes':size,'source_restore_verified':False} or
+        type(result.get('verified_bytes')) is not int or result.get('source_restore_verified') is not False):
+        raise ValueError('completed preparation receipt differs')
+    return True
+
+
 def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,image,
-                       backing,candidate,deps,donor,limits,seconds,lfs,git):
+                       backing,candidate,deps,donor,limits,seconds,lfs,git,*,receipt_evidence=None):
     """Fresh disposable restore from independently read persistent chunks.
 
     The store must be an independent provider reader, not the local publish
@@ -256,6 +313,7 @@ def restore_controller(store,generation,ident,seal,root_input,hostroot,lower,ima
     deadline=monotonic()+seconds
     nonoverlap(root_input,hostroot,lower,image,backing,candidate,deps,donor)
     verify_immutable_inputs(root_input,lower,deps,donor)
+    verify_recovery_receipts(generation,ident,seal,limits.payload,receipt_evidence)
     if inspect_mount(deps)!=BASELINE:
         raise ValueError('restored dependency baseline mismatch')
     if not mounted(lower) or not os.statvfs(lower).f_flag & os.ST_RDONLY:
