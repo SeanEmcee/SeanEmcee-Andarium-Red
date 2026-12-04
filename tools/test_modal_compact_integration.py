@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 from time import monotonic
 from types import SimpleNamespace as NS
-from unittest.mock import patch, Mock, ExitStack
+from contextlib import ExitStack
+from unittest.mock import patch, Mock
 
 import modal_compact_layer as compact
 import modal_compact_topology as topology
