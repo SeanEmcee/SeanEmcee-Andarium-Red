@@ -93,6 +93,23 @@ def put_once(vol,key,data,cap):
         raise ValueError('controller readback differs')
 
 
+
+def complete_publication(vol,w,initial,ident,seal,total,end):
+    """Publish completion only after the authenticated spending gate.
+
+    The already immutable payload/manifest remain forensic evidence on
+    failure. A completion receipt is not restore or compilation admission.
+    """
+    remaining(end)
+    bill(w,initial)
+    remaining(end)
+    put_once(vol,CONTROL+'result.json',encode({'generation':GEN,'identity':ident,
+             'manifest_sha256':seal,'verified_bytes':total,'source_restore_verified':False}),8192)
+    remaining(end)
+    print('ACTUAL_PERSISTENT_LAYER_REMOTE_READBACK_PASS bytes='+str(total),flush=True)
+    print('FULL_RESTORED_ORIGINAL_VERIFICATION_REQUIRED; NO_COMPILE_ADMISSION',flush=True)
+
+
 def absent(vol,key):
     from modal.exception import NotFoundError
     try:
@@ -321,11 +338,7 @@ def run(evidence):
                 total+=len(block); full.update(block)
             if total!=SIZE or full.hexdigest()!=ident['prepared_source_sha256']:
                 raise ValueError('independent persistent layer readback mismatch')
-            put_once(vol,CONTROL+'result.json',encode({'generation':GEN,'identity':ident,
-                     'manifest_sha256':seal,'verified_bytes':total,'source_restore_verified':False}),8192)
-            print('ACTUAL_PERSISTENT_LAYER_REMOTE_READBACK_PASS bytes='+str(total),flush=True)
-            print('FULL_RESTORED_ORIGINAL_VERIFICATION_REQUIRED; NO_COMPILE_ADMISSION',flush=True)
-        bill(w,initial)
+            complete_publication(vol,w,initial,ident,seal,total,end)
     finally:
         if sb is not None and sb.poll() is None:
             sb.terminate(wait=True)
