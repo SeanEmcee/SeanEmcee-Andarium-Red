@@ -1,0 +1,26 @@
+name: Andarium Red - effective overlay mount option regression
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['.github/workflows/andarium-effective-overlay-options.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  options:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve protected source and reproduce exact mount-option admission defect
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          python3 -m py_compile tools/modal_changed_layer.py tools/test_modal_overlay_options.py
+          timeout 105s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/test_modal_overlay_options.py"

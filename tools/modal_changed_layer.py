@@ -144,7 +144,7 @@ def attach(lower,image,backing,merged,size,deadline,*,fresh):
         # stable filesystem identity on remount; a kernel rejection is a
         # recovery failure, not permission to disable the index.
         # Never enable redirect/metacopy or NFS export.
-        opts='lowerdir='+str(lower)+',upperdir='+str(backing/'upper')+',workdir='+str(backing/'work')+',index=on,redirect_dir=off,metacopy=off,nfs_export=off,nodev,nosuid'
+        opts='lowerdir='+str(lower)+',upperdir='+str(backing/'upper')+',workdir='+str(backing/'work')+',index=on,redirect_dir=nofollow,metacopy=off,nfs_export=off,nodev,nosuid'
         run(deadline,'mount','-t','overlay','overlay','-o',opts,str(merged))
         if not mounted(merged):
             raise ValueError('actual overlay mount not present')
@@ -152,6 +152,45 @@ def attach(lower,image,backing,merged,size,deadline,*,fresh):
         # Never force/lazy unmount: an ambiguous mount rejects whole guest.
         run(deadline,'umount',str(backing))
         raise
+
+
+def overlay_defaults():
+    # Linux ovl_show_options reports differences from module defaults,
+    # not all effective options. Read the actual exclusive guest kernel.
+    root=Path('/sys/module/overlay/parameters')
+    def flag(name):
+        raw=(root/name).read_bytes().strip()
+        if raw not in (b'Y',b'N'):
+            raise ValueError('unknown overlay kernel parameter: '+name)
+        return raw==b'Y'
+    redirect=flag('redirect_dir')
+    follow=flag('redirect_always_follow')
+    return {b'index':b'on' if flag('index') else b'off',
+            b'redirect_dir':b'on' if redirect else b'follow' if follow else b'nofollow',
+            b'metacopy':b'on' if flag('metacopy') else b'off',
+            b'nfs_export':b'on' if flag('nfs_export') else b'off'}
+
+
+def verify_overlay_options(raw,lower,upper,work,defaults):
+    """Verify effective options; omitted options are NOT assumed safe."""
+    options={}
+    for item in raw.split(b','):
+        key,sep,value=item.partition(b'=')
+        if key in options or not key:
+            raise ValueError('duplicate or empty overlay mount option')
+        options[key]=value if sep else None
+    for key,path in ((b'lowerdir',lower),(b'upperdir',upper),(b'workdir',work)):
+        if options.get(key)!=os.fsencode(path):
+            raise ValueError('overlay mount source differs')
+    required={b'index':b'on',b'redirect_dir':b'nofollow',
+              b'metacopy':b'off',b'nfs_export':b'off'}
+    if set(defaults)!=set(required):
+        raise ValueError('incomplete overlay kernel defaults')
+    for key,value in required.items():
+        if options.get(key,defaults[key])!=value:
+            raise ValueError('effective overlay semantics differ: '+os.fsdecode(key))
+    if b'volatile' in options or b'userxattr' in options:
+        raise ValueError('unsupported overlay persistence semantics')
 
 
 def validate_preparation_layer(lower,image,backing,merged,size,deadline,
@@ -177,12 +216,10 @@ def validate_preparation_layer(lower,image,backing,merged,size,deadline,
                      os.fsdecode(b[2])).decode().strip()
     if Path(backing_file)!=image:
         raise ValueError('loop mount is not the exact reserved layer')
-    opts=set(m[3].split(b','))
-    for key,p in ((b'lowerdir',lower),(b'upperdir',backing/'upper'),(b'workdir',backing/'work')):
-        if key+b'='+os.fsencode(p) not in opts:
-            raise ValueError('overlay mount source differs')
-    if not {b'index=on',b'redirect_dir=off',b'metacopy=off'}.issubset(opts):
-        raise ValueError('overlay semantics not verified')
+    defaults=overlay_defaults()
+    verify_overlay_options(m[3],lower,backing/'upper',backing/'work',defaults)
+    if overlay_defaults()!=defaults:
+        raise ValueError('overlay kernel defaults changed during verification')
     if os.statvfs(merged).f_flag & os.ST_RDONLY:
         raise ValueError('candidate must be writable')
     if (type(max_lfs_bytes) is not int or max_lfs_bytes<=0 or
