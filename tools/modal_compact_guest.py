@@ -31,7 +31,7 @@ def setup_views(volume,writer,generation,inputs,deadline):
     if os.geteuid()!=0 or not generation.startswith('layer-compact-'):
         raise ValueError('exclusive compact root guest required')
     real_directory(volume)
-    mid=mount_identity(volume,readonly=False)
+    mid=mount_identity(volume,readonly=False,provider_root=True)
     reject_nested(volume)
     origin=volume/prefix(generation).rstrip('/')
     donors=[src for src,_ in inputs]
@@ -46,6 +46,10 @@ def setup_views(volume,writer,generation,inputs,deadline):
         real_directory(target.parent)
         if target.exists() or target.is_symlink():
             raise FileExistsError('local view target already exists')
+    # Recheck the externally admitted root immediately before generation writes.
+    if mount_identity(volume,readonly=False,provider_root=True)!=mid:
+        raise ValueError('provider root mount changed before generation creation')
+    reject_nested(volume)
     # Parent directories only; never replace or delete a prior generation.
     for part in (volume/'andarium-build-checkpoints',volume/'andarium-build-checkpoints/v1'):
         part.mkdir(exist_ok=True)
@@ -64,7 +68,7 @@ def setup_views(volume,writer,generation,inputs,deadline):
             reject_nested(dst)
             if not os.path.samefile(src,dst):
                 raise ValueError('actual local view identity differs')
-        if mount_identity(volume,readonly=False)!=mid:
+        if mount_identity(volume,readonly=False,provider_root=True)!=mid:
             raise ValueError('provider root mount changed')
         return tuple(live)
     except BaseException:

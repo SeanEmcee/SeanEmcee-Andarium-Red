@@ -37,7 +37,7 @@ def commit_scope():
     end=monotonic()+120
     calls=[]
     drift=[False]
-    def mount_id(path,*,readonly):
+    def mount_id(path,*,readonly,provider_root=False):
         return 9 if path==volume and drift[0] else 1 if path==volume else 2
     def run(deadline,*args):
         calls.append(args)

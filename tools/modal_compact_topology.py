@@ -11,7 +11,7 @@ import re
 import stat
 
 from modal_changed_layer import (GIB, MIB, real_directory, nonoverlap,
-    mount_rows, descriptor_mount_id, readonly_mount)
+    mount_rows, descriptor_mount_id, readonly_mount, select_mount)
 from modal_checkpoint_transport import CHUNK, MANIFEST_CAP, prefix
 
 STORAGE_CEILING=150*GIB
@@ -51,21 +51,47 @@ class CompactCapacity:
         return self
 
 
-def mount_identity(path,*,readonly):
+def mount_identity(path,*,readonly,provider_root=False):
+    """Resolve the visible mount by kernel descriptor, never row ordering.
+
+    Only the externally admitted provider root may have hidden stacked
+    mounts. All locally created writable aliases remain strictly unstacked.
+    This does not authenticate a provider Volume or confer writer authority.
+    """
+    if type(readonly) is not bool or type(provider_root) is not bool or (readonly and provider_root):
+        raise ValueError('invalid mount identity mode')
     real_directory(path)
     if readonly:
         return readonly_mount(path)[0]
-    fd=os.open(path,os.O_PATH|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    flags=os.O_PATH|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+    fd=os.open(path,flags)
     try:
         rows=mount_rows(path)
         mid=descriptor_mount_id(fd)
-        if len(rows)!=1 or rows[0][0]!=mid or rows[0][1].split(b',').count(b'rw')!=1:
-            raise ValueError('ambiguous writable mount')
-        if os.fstatvfs(fd).f_flag & os.ST_RDONLY or os.statvfs(path).f_flag & os.ST_RDONLY:
-            raise ValueError('writable view is read-only')
-        if mount_rows(path)!=rows:
-            raise ValueError('writable mount changed')
-        return mid
+        if not provider_root and len(rows)!=1:
+            raise ValueError('local writable alias must be unstacked')
+        row=select_mount(rows,mid,path)
+        options=row[1].split(b',')
+        super_options=row[4].split(b',')
+        if (options.count(b'rw')!=1 or b'ro' in options or
+            super_options.count(b'rw')!=1 or b'ro' in super_options):
+            raise ValueError('effective mount or superblock is not writable')
+        if os.fstatvfs(fd).f_flag & os.ST_RDONLY:
+            raise ValueError('effective writable descriptor is read-only')
+        first=os.fstat(fd)
+        again=os.open(path,flags)
+        try:
+            second=os.fstat(again)
+            if (descriptor_mount_id(again)!=mid or
+                (first.st_dev,first.st_ino)!=(second.st_dev,second.st_ino) or
+                os.fstatvfs(again).f_flag & os.ST_RDONLY or
+                os.statvfs(path).f_flag & os.ST_RDONLY or
+                mount_rows(path)!=rows or descriptor_mount_id(fd)!=mid):
+                raise ValueError('effective writable mount changed')
+            real_directory(path)
+            return mid
+        finally:
+            os.close(again)
     finally:
         os.close(fd)
 
@@ -101,7 +127,8 @@ def qualify_views(volume,writer,generation,inputs,producer_roots):
     aliases=[alias for _,alias in inputs]
     nonoverlap(volume,writer,*aliases)
     origins=[origin]
-    mids=[mount_identity(volume,readonly=False),mount_identity(writer,readonly=False)]
+    mids=[mount_identity(volume,readonly=False,provider_root=True),mount_identity(writer,readonly=False)]
+    reject_nested(volume)
     reject_nested(writer)
     for donor,alias in inputs:
         real_directory(donor)
@@ -128,7 +155,7 @@ def qualify_views(volume,writer,generation,inputs,producer_roots):
     if not set(aliases).issubset(producer_roots):
         raise ValueError('producer donor scope incomplete')
     # Verify each alias remains the same after checking every producer path.
-    if [mount_identity(volume,readonly=False),mount_identity(writer,readonly=False),
+    if [mount_identity(volume,readonly=False,provider_root=True),mount_identity(writer,readonly=False),
         *(mount_identity(a,readonly=True) for a in aliases)]!=mids:
         raise ValueError('confined mount identities changed')
     return tuple(mids)

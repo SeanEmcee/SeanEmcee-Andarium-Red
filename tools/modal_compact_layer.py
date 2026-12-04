@@ -228,7 +228,7 @@ def publish_scoped(mount,generation,ident,image,size,cap,reserved,deadline,commi
     # instead of repeating the empty-generation admission.
     from modal_compact_topology import mount_identity
     def check_commit_scope():
-        if (mount_identity(volume,readonly=False)!=view[0] or
+        if (mount_identity(volume,readonly=False,provider_root=True)!=view[0] or
             mount_identity(mount,readonly=False)!=view[1] or
             not os.path.samefile(volume/prefix(generation).rstrip('/'),mount)):
             raise ValueError('compact provider root or writer scope changed')
