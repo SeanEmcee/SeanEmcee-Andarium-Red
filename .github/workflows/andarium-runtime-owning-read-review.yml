@@ -1,0 +1,33 @@
+name: Andarium Red - bounded offline Git read qualification
+on:
+  push:
+    branches: [review/modal-runtime-scale-20261204]
+    paths: ['.github/workflows/andarium-runtime-owning-read-review.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-runtime-scale-diagnostic
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-runtime-scale-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact isolated source delta and protected owner records
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'c1f0321879d0db03d6a0d9d6ed8f3f3333e8e926'
+          git diff --exit-code 'c1f0321879d0db03d6a0d9d6ed8f3f3333e8e926' HEAD -- . ':!tools/modal_offline_repo.py' ':!tools/test_modal_runtime_owning_read.py' ':!.github/workflows/andarium-runtime-owning-read-review.yml'
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          git lfs version
+      - name: Execute owning source full-count and failure regression without network
+        run: |
+          set -euo pipefail
+          timeout 200s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_runtime_owning_read.py

@@ -633,6 +633,66 @@ def qualify_scoped_sync(aosp,kernarium,repo_revision,repo_tree,path,seconds):
     print('ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS path='+path+' revision='+expected[path],flush=True)
 
 
+def _project_batches(guard,items,operation):
+    """At most four read-only checks, with a barrier before any caller writes.
+
+    Never schedule the entire manifest. Each subprocess retains the same
+    absolute Guard deadline. No new batch starts until the caller finishes
+    processing the previous one. Workers must not alter the Guard's shared
+    payload counters, Git configuration or any project object store.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    entries=list(items)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for offset in range(0,len(entries),4):
+            guard.remaining()
+            result=list(executor.map(operation,entries[offset:offset+4]))
+            guard.remaining()
+            yield result
+
+
+def verify_pinned_inventory(guard,aosp,expected,*,payload_root,source_layout,max_git_bytes):
+    """Read every pinned tree; only missing-object delivery remains serial."""
+    from contextlib import closing
+    if type(max_git_bytes) is not int or not 0<=max_git_bytes<=1024**3:
+        raise ValueError('invalid aggregate Git object reservation')
+    def inspect(item):
+        path,revision=item
+        _,missing=required_blobs(guard,aosp,path,revision)
+        # Discard the potentially large report within the worker. The
+        # existing delivery function independently inventories missing
+        # objects again before any write, including shared object stores.
+        return path,revision,bool(missing)
+    imported=0
+    with closing(_project_batches(guard,expected.items(),inspect)) as batches:
+        for batch in batches:
+            for path,revision,missing in batch:
+                guard.remaining()
+                if not missing:
+                    continue
+                if source_layout!='retained-worktree' or payload_root is None:
+                    raise ValueError('pinned checkout objects absent: '+path)
+                delivered=deliver_missing_blobs(guard,aosp,payload_root,path,revision,max_git_bytes-imported)
+                if type(delivered) is not int or not 0<=delivered<=max_git_bytes-imported:
+                    raise ValueError('missing pinned Git blob aggregate reservation exceeded')
+                imported+=delivered
+    guard.remaining()
+    return imported
+
+
+def verify_clean_worktrees(guard,aosp,expected):
+    """Retain exact porcelain/status semantics; optional Git locks are off."""
+    from contextlib import closing
+    def inspect(path):
+        if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):
+            raise ValueError('dirty source project: '+path)
+        return path
+    with closing(_project_batches(guard,expected,inspect)) as batches:
+        for _ in batches:
+            guard.remaining()
+    guard.remaining()
+
+
 def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,payload_root=None,source_layout='sealed',max_git_bytes=0):
     guard=Guard(seconds,max_lfs_bytes)
     real_directory(aosp)
@@ -679,23 +739,13 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,
     # Pre-sync check ensures no absent or redirected checkout, including
     # exact pinned commit objects. The initial snapshot is never mutated.
     verify_projects(aosp,expected,timeout=min(1800,guard.remaining()))
-    if type(max_git_bytes) is not int or not 0<=max_git_bytes<=1024**3:
-        raise ValueError('invalid aggregate Git object reservation')
-    imported=0
     # Object availability precedes worktree status, which itself can need
-    # missing blobs. No checkout or source modification before cleanliness.
-    for path,revision in expected.items():
-        if source_layout=='retained-worktree' and payload_root is not None:
-            imported+=deliver_missing_blobs(guard,aosp,payload_root,path,revision,max_git_bytes-imported)
-        else:
-            _,missing=required_blobs(guard,aosp,path,revision)
-            if missing:
-                raise ValueError('pinned checkout objects absent: '+path)
+    # missing blobs. Only bounded reads overlap; donor writes stay serial.
+    imported=verify_pinned_inventory(guard,aosp,expected,payload_root=payload_root,
+        source_layout=source_layout,max_git_bytes=max_git_bytes)
     print('OFFLINE_RETAINED_GIT_BYTES_DELIVERED='+str(imported),flush=True)
-    # Check original cleanliness before local sync. No forced checkout.
-    for path in expected:
-        if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):
-            raise ValueError('dirty source project: '+path)
+    # Check every original project before local sync. No forced checkout.
+    verify_clean_worktrees(guard,aosp,expected)
     print('OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',flush=True)
     sync_local(guard,aosp,launcher)
     if manifest_map(repo('manifest','-r'))!=expected:
