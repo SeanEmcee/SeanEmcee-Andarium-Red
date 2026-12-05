@@ -489,7 +489,8 @@ def object_report(guard,cwd,args,oids,*,allow_missing,boundary=None):
                 elif len(fields)==3 and fields[:2]==[oid,'blob'] and fields[2].isdigit():
                     found[oid]=int(fields[2])
                 else:
-                    raise ValueError('unexpected local or retained blob report: '+oid)
+                    kind='missing' if fields==[oid,'missing'] else ('non-blob' if len(fields)==3 and fields[0]==oid else 'malformed')
+                    raise ValueError('unexpected local or retained blob report: '+oid+' kind='+kind)
             guard.remaining()
     return found,missing
 
@@ -529,11 +530,101 @@ def required_blobs(guard,aosp,path,revision):
     return found,missing
 
 
+def pinned_regular_paths(guard,aosp,args,revision,missing):
+    """Resolve missing identities only through the independently pinned tree.
+
+    Select one deterministic regular-file path per object; never use an
+    arbitrary donor path, symlink blob, or unpinned working tree listing.
+    """
+    from contextlib import closing
+    wanted=set(missing)
+    result={}
+    with closing(guard.tree_records(aosp,*args,'ls-tree','-r','-z','--full-tree',revision)) as rows:
+        for row in rows:
+            meta,sep,name=row.partition(b'\t')
+            fields=meta.split(b' ')
+            if not sep or len(fields)!=3 or not name or not re.fullmatch(rb'[0-9a-f]{40}',fields[2]):
+                raise ValueError('invalid pinned Git tree listing')
+            oid=fields[2].decode()
+            if oid not in wanted or oid in result:
+                continue
+            if fields[0] not in (b'100644',b'100755') or fields[1]!=b'blob':
+                continue
+            parts=os.fsdecode(name).split('/')
+            if any(x in ('','.','..') for x in parts) or len(parts)>256:
+                raise ValueError('invalid pinned donor file path')
+            result[oid]=tuple(parts)
+    if set(result)!=wanted:
+        raise ValueError('retained missing object has no pinned regular file: '+min(wanted-set(result)))
+    return result
+
+
+def pinned_donor_file(guard,worktree,parts,oid,*,donor_root,expected_size=None):
+    """Prove exact blob bytes from an immutable pinned regular checkout file.
+
+    A materialized checkout may contain a blob no longer present in its
+    local promisor object store. This is an explicit second representation
+    of the same pinned object, not a network or unverified content fallback.
+    Refuse symlink traversal, special files, writable mounts, stale identity,
+    smudged LFS content and oversized or changing files.
+    """
+    guard.remaining()
+    from modal_changed_layer import descriptor_mount_id
+    real_directory(donor_root)
+    if not worktree.is_relative_to(donor_root) or worktree==donor_root or not HEX40.fullmatch(oid) or not parts:
+        raise ValueError('invalid pinned donor scope')
+    components=worktree.relative_to(donor_root).parts+tuple(parts)
+    if any(not isinstance(x,str) or x in ('','.','..') or '/' in x or '\0' in x for x in components):
+        raise ValueError('invalid pinned donor component')
+    flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC
+    directory=os.open(donor_root,flags|os.O_DIRECTORY)
+    try:
+        mount_id=descriptor_mount_id(directory)
+        def check_mount(fd):
+            if descriptor_mount_id(fd)!=mount_id or not os.fstatvfs(fd).f_flag & os.ST_RDONLY:
+                raise ValueError('pinned donor descriptor crosses admitted read-only mount')
+        check_mount(directory)
+        for component in components[:-1]:
+            guard.remaining()
+            child=os.open(component,flags|os.O_DIRECTORY,dir_fd=directory)
+            os.close(directory)
+            directory=child
+            check_mount(directory)
+        fd=os.open(components[-1],flags|os.O_NONBLOCK,dir_fd=directory)
+        with os.fdopen(fd,'rb') as f:
+            check_mount(f.fileno())
+            initial=os.fstat(f.fileno())
+            size=initial.st_size
+            if not stat.S_ISREG(initial.st_mode) or not 0<=size<=64*1024**2 or (expected_size is not None and size!=expected_size):
+                raise ValueError('pinned donor file size, type or mount differs')
+            data=bytearray()
+            while len(data)<size:
+                guard.remaining()
+                block=f.read(min(1024**2,size-len(data)))
+                if not block:
+                    raise ValueError('truncated pinned donor file')
+                data.extend(block)
+            if f.read(1):
+                raise ValueError('pinned donor file grew')
+            check_mount(f.fileno())
+            final=os.fstat(f.fileno())
+            if len(data)!=size or (initial.st_dev,initial.st_ino,initial.st_size,initial.st_mtime_ns,initial.st_ctime_ns)!=(final.st_dev,final.st_ino,final.st_size,final.st_mtime_ns,final.st_ctime_ns):
+                raise ValueError('pinned donor file changed during read')
+            if hashlib.sha1(b'blob '+str(size).encode()+b'\0'+data).hexdigest()!=oid:
+                raise ValueError('pinned donor file blob identity mismatch: '+oid)
+            guard.remaining()
+            return bytes(data)
+    finally:
+        os.close(directory)
+
+
 def deliver_missing_blobs(guard,aosp,donor,path,revision,remaining_bytes):
     """Import only missing pinned blobs from an existing read-only source.
 
     The expected set comes from the candidate's independently pinned commit,
-    not the donor. Refuse arbitrary worktree files or network fetches.
+    not the donor. Only exact independently pinned regular checkout bytes
+    may supply a genuinely missing donor object. Refuse arbitrary worktree
+    files, mismatched hashes, other object types and network fetches.
     The candidate is exclusive/disposable; no writes to the donor.
     """
     if type(remaining_bytes) is not int or not 0<=remaining_bytes<=1024**3:
@@ -565,9 +656,23 @@ def deliver_missing_blobs(guard,aosp,donor,path,revision,remaining_bytes):
     if not objects.is_dir() or not objects.is_relative_to(control):
         raise ValueError('candidate object directory escapes Repo control')
     # Verify all missing object sizes before writing any of this project.
-    sizes,unexpected=object_report(guard,worktree,('git',),missing,allow_missing=False,boundary=donor)
-    if unexpected or len(sizes)!=len(missing):
+    sizes,donor_missing=object_report(guard,worktree,('git',),missing,allow_missing=True,boundary=donor)
+    if set(sizes)|set(donor_missing)!=set(missing) or set(sizes)&set(donor_missing):
         raise ValueError('incomplete retained Git object inventory')
+    file_paths={}
+    if donor_missing:
+        print('RETAINED_GIT_DONOR_OBJECTS_MISSING path='+path+' count='+str(len(donor_missing))+' first='+donor_missing[0],flush=True)
+        file_paths=pinned_regular_paths(guard,aosp,args,revision,donor_missing)
+        # Prove all missing representations before any candidate write.
+        # Keep only lengths, not an unbounded aggregate of file data.
+        proven=sum(sizes.values())
+        for oid,parts in file_paths.items():
+            data=pinned_donor_file(guard,worktree,parts,oid,donor_root=donor)
+            sizes[oid]=len(data)
+            proven+=len(data)
+            if proven>remaining_bytes:
+                raise ValueError('missing pinned Git blob aggregate reservation exceeded')
+        print('RETAINED_PINNED_CHECKOUT_BLOB_PROOF_PASS path='+path+' count='+str(len(file_paths)),flush=True)
     if any(size>64*1024**2 for size in sizes.values()):
         raise ValueError('individual retained blob exceeds 64MiB import bound')
     total=sum(sizes.values())
@@ -578,7 +683,8 @@ def deliver_missing_blobs(guard,aosp,donor,path,revision,remaining_bytes):
         raise ValueError('insufficient candidate Git object space')
     for oid,size in sizes.items():
         # Size bound before read; Git SHA-1 includes the blob type and length.
-        data=guard.git(worktree,'cat-file','blob',oid,cap=size)
+        data=(pinned_donor_file(guard,worktree,file_paths[oid],oid,donor_root=donor,expected_size=size) if oid in file_paths else
+              guard.git(worktree,'cat-file','blob',oid,cap=size))
         if len(data)!=size or hashlib.sha1(b'blob '+str(size).encode()+b'\0'+data).hexdigest()!=oid:
             raise ValueError('retained blob content identity mismatch')
         # Git's content-addressed write does not replace a different object.

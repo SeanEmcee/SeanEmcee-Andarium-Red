@@ -1,0 +1,32 @@
+name: Andarium Red - resource-separated donor inspection review
+on:
+  push:
+    branches: [review/modal-retained-donor-credit-20261205]
+    paths: ['.github/workflows/andarium-retained-donor-credit-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-retained-donor-credit-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-donor-credit-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify resource-separated inspection and exact SDK transport limitations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 90s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_promotion.py
+          timeout 45s env PYTHONPATH=tools python3 -B -c 'from modal_retained_donor_promotion import *; historical(monotonic()+40); print(MARKERS[2],flush=True)'
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_credit.py --local
+          timeout 60s python3 -m pip download --no-deps --only-binary=:all --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_credit.py --sdk "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
