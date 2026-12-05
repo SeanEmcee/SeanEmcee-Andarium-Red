@@ -5,6 +5,7 @@ on:
     paths: ['tools/modal_offline_repo.py','tools/test_modal_large_git_inventory.py','tools/test_modal_promisor_inventory.py','.github/workflows/andarium-large-git-inventory-review.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: andarium-large-git-inventory-review
   cancel-in-progress: false
@@ -18,7 +19,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Authenticate exact promotion or retain historical review
+        id: promotion_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 50s python3 -B tools/modal_promotion_guard.py --route andarium-large-git-inventory-review.yml
       - name: Reproduce oversized actual Git tree and verify bounded offline inventory
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
@@ -36,7 +43,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Authenticate exact promotion or retain historical review
+        id: promotion_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 50s python3 -B tools/modal_promotion_guard.py --route andarium-large-git-inventory-review.yml
       - name: Build exact Git 2.39.5 Debian test environment from signed packages
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           git diff --exit-code 9112cfa2bca4cb6f45c5919ce449dcad9e7ca393 HEAD -- docs/modal-compact-fifth-activation-decision.json docs/modal-compact-fifth-authorization.json tools/modal_compact_provider.py
@@ -49,6 +62,7 @@ jobs:
           mkdir "$RUNNER_TEMP/promisor-fixture"
           docker run --rm --network none --platform linux/amd64 -v "$PWD/tools:/tools:ro" -v "$RUNNER_TEMP/promisor-fixture:/fixture" andarium-promisor-local:test python3 -B /tools/test_modal_promisor_inventory.py --create /fixture
       - name: Reproduce exact old Git promisor failure and verify bounded read-only donor delivery
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           timeout 90s docker run --rm --network none --platform linux/amd64 -v "$PWD/tools:/tools:ro" -v "$RUNNER_TEMP/promisor-fixture:/fixture" -v "$RUNNER_TEMP/promisor-fixture/donor:/fixture/donor:ro" andarium-promisor-local:test python3 -B /tools/test_modal_promisor_inventory.py --check /fixture

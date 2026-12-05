@@ -5,6 +5,7 @@ on:
     paths: ['tools/modal_compact_launcher.py','tools/test_modal_compact_launcher.py','.github/workflows/andarium-compact-launcher-review.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: andarium-compact-launcher-source-review
   cancel-in-progress: false
@@ -18,7 +19,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Authenticate exact promotion or retain historical review
+        id: promotion_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 50s python3 -B tools/modal_promotion_guard.py --route andarium-compact-launcher-review.yml
       - name: Preserve accepted source and test dormant single-use launcher
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           git diff --exit-code 42bbd5a035dba70d75c00fc808efdc47b8f308cf HEAD -- scripts tests integrate_andarium.py tools/modal_compact_entry.py tools/modal_compact_topology.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_prepare_once.py tools/modal_dependency_ingress.py tools/modal_writable_push_route.py tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py docs/modal-preparation-owner-evidence.json docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json .github/workflows/andarium-writable-runtime-retry.yml

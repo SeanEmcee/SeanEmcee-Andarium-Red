@@ -19,7 +19,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Authenticate exact promotion or retain historical review
+        id: promotion_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 50s python3 -B tools/modal_promotion_guard.py --route andarium-compact-activation-review.yml
       - name: Test exact activation evidence and authenticate reviewed launcher prerequisites
+        if: steps.promotion_gate.outputs.route == 'historical'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

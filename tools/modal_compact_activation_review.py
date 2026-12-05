@@ -80,7 +80,7 @@ def stamp(value):
     return datetime.fromisoformat(value[:-1]+'+00:00')
 
 def authenticate_review(spec,deadline,*,fetch=github_read,branch=BRANCH):
-    if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204','review/modal-runtime-scale-20261204'):
+    if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204','review/modal-runtime-scale-20261204','review/modal-promotion-compatibility-20261204'):
         raise ValueError('unreviewed source review branch')
     rid,jid,source,workflow,step_name,markers=spec
     def get(path,cap):

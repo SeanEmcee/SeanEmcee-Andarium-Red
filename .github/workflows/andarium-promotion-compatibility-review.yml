@@ -1,0 +1,29 @@
+name: Andarium Red - exact promotion compatibility review
+on:
+  push:
+    branches: [review/modal-promotion-compatibility-20261204]
+    paths: ['.github/workflows/andarium-promotion-compatibility-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-promotion-compatibility-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-promotion-compatibility-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact promotion routes and preserved admission evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 80s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_promotion_guard.py
+          timeout 70s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_conditional_admission.py
+          timeout 100s python3 -B tools/modal_compact_conditional_admission.py --historical

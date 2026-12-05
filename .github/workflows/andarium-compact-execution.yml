@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/andarium-compact-execution.yml','tools/test_modal_compact_execution.py']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: andarium-modal-build-readiness
   cancel-in-progress: false
@@ -18,10 +19,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Authenticate exact promotion or retain historical review
+        id: promotion_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 50s python3 -B tools/modal_promotion_guard.py --route andarium-compact-execution.yml
       - uses: actions/setup-python@v5
+        if: steps.promotion_gate.outputs.route == 'historical'
         with:
           python-version: '3.11'
       - name: Verify published SDK wheel identity
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/andarium-sdk"
@@ -29,6 +37,7 @@ jobs:
           printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
           "$RUNNER_TEMP/andarium-sdk/bin/python" -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
       - name: Protect accepted source and exercise real SDK offline
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py

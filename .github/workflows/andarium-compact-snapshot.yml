@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/andarium-compact-snapshot.yml','tools/test_modal_compact_snapshot.py']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: andarium-modal-build-readiness
   cancel-in-progress: false
@@ -18,7 +19,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Authenticate exact promotion or retain historical review
+        id: promotion_gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 50s python3 -B tools/modal_promotion_guard.py --route andarium-compact-snapshot.yml
       - name: Verify protected source and new compact snapshot boundary
+        if: steps.promotion_gate.outputs.route == 'historical'
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py

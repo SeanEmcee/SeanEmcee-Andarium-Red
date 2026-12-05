@@ -393,7 +393,7 @@ def timing_candidate(root,source):
         raise ValueError('timing correction contains unreviewed paths')
     verify_consumed_source(root,source)
 
-def candidate(root,source):
+def runtime_candidate(root,source):
     timing_candidate(root,TIMING_REVIEW)
     def exact_delta(commit,parent,allowed):
         if not sha(commit) or git(root,'rev-list','--parents','-n','1',commit).decode().split()!=[commit,parent]:
@@ -408,6 +408,18 @@ def candidate(root,source):
     for path in ('tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
         if git(root,'show',source+':'+path)!=git(root,'show',RUNTIME_LFS+':'+path):
             raise ValueError('qualified runtime source differs: '+path)
+    verify_consumed_source(root,source)
+
+# The original runtime review remains an independently authenticated prerequisite.
+from modal_promotion_guard import (RUNTIME as QUALIFIED_RUNTIME,REVIEW_BRANCH as PROMOTION_BRANCH,
+    WORKFLOW as PROMOTION_WORKFLOW,STEP as PROMOTION_STEP,MARKERS as PROMOTION_MARKERS,
+    validate_candidate as validate_promotion_candidate)
+RUNTIME_REVIEW_SPEC=(47484538560,145563018669,QUALIFIED_RUNTIME,
+    RUNTIME_FINAL_WORKFLOW,RUNTIME_FINAL_STEP,RUNTIME_FINAL_MARKERS)
+
+def candidate(root,source):
+    runtime_candidate(root,QUALIFIED_RUNTIME)
+    validate_promotion_candidate(root,source)
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -513,8 +525,9 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     for spec in PRIOR:
         authenticate_review(spec,deadline,fetch=fetch_evidence)
     authenticate_retry_evidence(deadline,fetch_evidence)
-    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],RUNTIME_FINAL_WORKFLOW,RUNTIME_FINAL_STEP,RUNTIME_FINAL_MARKERS)
-    authenticate_review(spec,deadline,fetch=fetch_evidence,branch=RUNTIME_BRANCH)
+    authenticate_review(RUNTIME_REVIEW_SPEC,deadline,fetch=fetch_evidence,branch=RUNTIME_BRANCH)
+    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],PROMOTION_WORKFLOW,PROMOTION_STEP,PROMOTION_MARKERS)
+    authenticate_review(spec,deadline,fetch=fetch_evidence,branch=PROMOTION_BRANCH)
     if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
         raise ValueError('conditional admission evidence changed during review')
     fresh_window(doc,plan)
@@ -562,6 +575,7 @@ def historical(root):
     for spec in PRIOR:
         authenticate_review(spec,deadline)
     authenticate_retry_evidence(deadline,github_read)
+    authenticate_review(RUNTIME_REVIEW_SPEC,deadline,branch=RUNTIME_BRANCH)
     print(MARKERS[1],flush=True)
 
 if __name__=='__main__':
