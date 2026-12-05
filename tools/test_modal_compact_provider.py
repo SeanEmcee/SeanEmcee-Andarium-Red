@@ -42,9 +42,14 @@ def approval():
         parent=git('rev-parse','HEAD')
         reject(lambda:provider.reviewed_approval(root,ENV|{'GITHUB_SHA':parent}))
         path=root/provider.APPROVAL;path.parent.mkdir()
+        # Synthetic dashboard only: exercise the real sixth-generation gate.
+        dashboard={'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
+                   'storage_upper_bytes':PLAN.storage_used,'egress_upper_bytes':PLAN.egress_used,
+                   'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
+                   'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
         doc={'schema':1,'reviewed_source':parent,'generation':GEN,'volume_id':'vo-fixture',
              'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0,
-             'capacity':vars(PLAN),'dashboard':{}}
+             'capacity':vars(PLAN),'dashboard':dashboard}
         def commit(value,extra=False):
             git('reset','--hard',parent)
             path.parent.mkdir(exist_ok=True)
@@ -59,6 +64,13 @@ def approval():
         for changes in ({'generation':'layer-raw'},{'authorized_vm_count':2},{'max_credit_usd':4},
                         {'out_of_pocket_limit_usd':1},{'capacity':vars(PLAN)|{'egress_used':GIB}}):
             e=commit(doc|changes);reject(lambda:provider.reviewed_approval(root,e))
+        # A higher spending limit alone never establishes eligible credits.
+        for invalid in ({},dashboard|{'included_compute_usd':30},
+                        dashboard|{'included_compute_usd':42.49},
+                        dashboard|{'monthly_limit_usd':30,'included_compute_usd':30},
+                        dashboard|{'out_of_pocket_limit_usd':1},
+                        {k:v for k,v in dashboard.items() if k!='included_compute_usd'}):
+            e=commit(doc|{'dashboard':invalid});reject(lambda:provider.reviewed_approval(root,e))
         e=commit(doc,True);reject(lambda:provider.reviewed_approval(root,e))
     print('COMPACT_AUTHORIZATION_ONLY_COMMIT_AND_ABSOLUTE_CAPS_PASS',flush=True)
 
