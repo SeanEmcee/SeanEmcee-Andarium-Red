@@ -156,6 +156,20 @@ EXTRA=(*EXTRA,
         'SIXTH_PROPOSED_CONSERVATIVE_EXPOSURE_USD=30.83932453 COMPUTE_RESERVE_USD=1.33603200',
         'ALL_FIVE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
 )
+# The original sixth candidate failed its provider regression. Only the
+# exact tested fixture correction may extend that candidate, and the next
+# commit may update this admission contract alone.
+SIXTH_UNQUALIFIED_CANDIDATE='99405c9b3a0236fa0aff385f80a5b69c7aa75e03'
+SIXTH_PROVIDER_FIX='d31b2bc720cbf31ac2caa0c86a29f48b9b22e923'
+EXTRA=(*EXTRA,
+    (47460998315,145486228667,SIXTH_PROVIDER_FIX,
+     '.github/workflows/andarium-compact-provider.yml','regression',
+     (('Protect retained source and exercise compact adapter and actual local mount setup',
+       ('COMPACT_AUTHORIZATION_ONLY_COMMIT_AND_ABSOLUTE_CAPS_PASS',
+        'COMPACT_ADAPTER_SCOPE_SHARED_CAP_AND_SINGLE_USE_STATE_PASS; RUNTIME_LOCK_PRESERVED',
+        'ACTUAL_SINGLE_ROOT_COMPACT_MOUNT_SETUP_PASS; LOCAL_LINUX_ONLY',
+        'SHARED_ORIGINAL_PREFLIGHT_AND_EXACT_DONOR_LAYOUT_PASS; DISPATCH_ONLY')),)),
+)
 DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/modal_compact_provider.py',
        'M\ttools/modal_compact_execution.py',
@@ -205,11 +219,19 @@ def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
 def candidate(root,source):
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,SIXTH_BASE]:
-        raise ValueError('activation candidate is not the exact reviewed successor')
-    changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
-    if set(changes)!=DELTA or len(changes)!=len(DELTA):
-        raise ValueError('activation candidate contains unrelated changes')
+    def exact_parent(commit,parent):
+        return git(root,'rev-list','--parents','-n','1',commit).decode().split()==[commit,parent]
+    def changes_at(commit):
+        return git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',commit).decode().splitlines()
+    if not sha(source) or not exact_parent(source,SIXTH_PROVIDER_FIX):
+        raise ValueError('activation candidate is not the exact reviewed correction successor')
+    if not exact_parent(SIXTH_PROVIDER_FIX,SIXTH_UNQUALIFIED_CANDIDATE) or not exact_parent(SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_BASE):
+        raise ValueError('sixth reviewed correction ancestry differs')
+    original=changes_at(SIXTH_UNQUALIFIED_CANDIDATE)
+    if set(original)!=DELTA or len(original)!=len(DELTA):
+        raise ValueError('original activation candidate contains unrelated changes')
+    if changes_at(SIXTH_PROVIDER_FIX)!=['M\ttools/test_modal_compact_provider.py'] or changes_at(source)!=['M\ttools/modal_compact_conditional_admission.py']:
+        raise ValueError('activation correction contains unrelated changes')
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -337,6 +359,13 @@ def recheck_admission(root,env,proof,*,fresh,fetch=None):
 
 def historical(root):
     candidate(root,git(root,'rev-parse','HEAD').decode().strip())
+    # A passing fixture run cannot itself authorize production, nor can the
+    # failed original candidate be revived by an owner decision.
+    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX):
+        try:
+            candidate(root,rejected)
+        except ValueError:pass
+        else:raise ValueError('unqualified predecessor unexpectedly admitted')
     clean(root)
     for name in (DECISION,APPROVAL):
         p=root/name
