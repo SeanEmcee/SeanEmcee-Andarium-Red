@@ -572,6 +572,74 @@ def test_attribution():
     print('FREE_CREDIT_ATTRIBUTION_BOUNDARY_REGRESSION_PASS; NO_PROVIDER_ACCESS',flush=True)
 
 
+def resource_credit_projection(summary,report_total,rates):
+    """Separate credit-funded compute from independently offset ancillary use.
+    Diagnostic only: original gross guard, historical receipts and reservations
+    remain binding. Never subtract compute credits from metered compute.
+    """
+    from modal_compact_completion import SIXTH_GROSS_FLOOR
+    p=free_credit_projection(summary.metered_cost,rates)
+    resources=summary.metered_cost_breakdown;adjustments=summary.adjustments
+    rkeys={'Deployed Apps','LLM Tokens','Network Egress','Volumes'}
+    akeys={'Credits','Free Storage','Network Egress Allowance','Plan Cost','Reservation Adjustment'}
+    if type(resources) is not dict or set(resources)!=rkeys or type(adjustments) is not dict or set(adjustments)!=akeys:
+        raise ValueError('unreviewed billing categories')
+    for value in (*resources.values(),*adjustments.values(),summary.billed_cost,report_total):
+        if type(value) is not Decimal or not value.is_finite():
+            raise ValueError('nonfinite billing amount')
+    if any(v<0 for v in resources.values()) or summary.billed_cost!=0 or report_total<0:
+        raise ValueError('invalid or paid resource usage')
+    residual=summary.metered_cost-sum(resources.values(),Decimal(0))
+    # Gross may round to cents; never remove the unexplained difference.
+    if abs(residual)>Decimal('0.01'):
+        raise ValueError('resource breakdown does not reconcile')
+    if (resources['LLM Tokens']!=0 or resources['Network Egress']!=0 or
+        adjustments['Free Storage']!=-resources['Volumes'] or
+        adjustments['Network Egress Allowance']!=0 or adjustments['Plan Cost']!=0 or
+        adjustments['Reservation Adjustment']!=0 or adjustments['Credits']>0):
+        raise ValueError('ancillary allowance or adjustment not fully supported')
+    compute=max(resources['Deployed Apps'],report_total,-adjustments['Credits'],
+                summary.metered_cost-resources['Volumes'])
+    # Keep the entire observed gross-floor difference as unattributed exposure.
+    # This is not proof of historical compute settlement or a release of reserves.
+    unknown=max(Decimal(0),SIXTH_GROSS_FLOOR-summary.metered_cost)
+    prospective=compute+unknown+Decimal('25')+Decimal('2')+p['maximum_compute']
+    return {'compute_meter_upper':compute,'storage_gross':resources['Volumes'],
+            'storage_offset':-adjustments['Free Storage'],'historical_unattributed_margin':unknown,
+            'prospective_compute_exposure':prospective,
+            'prospective_compute_arithmetic_pass':prospective<=Decimal('30'),
+            'original_gross_exposure':p['maximum_exposure'],
+            'original_gross_guard_pass':p['feasible'],
+            'launch_authorized':False}
+
+
+def test_resource_credit_projection():
+    from types import SimpleNamespace
+    rates={'cpu_hour_cost_sandbox':Decimal('0.141912'),'mem_gib_hour_cost_sandbox':Decimal('0.024012')}
+    resources={'Deployed Apps':Decimal('1.16928529'),'LLM Tokens':Decimal(0),
+               'Network Egress':Decimal(0),'Volumes':Decimal('1.64932453')}
+    adjustments={'Credits':Decimal('-1.17'),'Free Storage':Decimal('-1.64932453'),
+                 'Network Egress Allowance':Decimal(0),'Plan Cost':Decimal(0),'Reservation Adjustment':Decimal(0)}
+    doc={'metered_cost':Decimal('2.81932453'),'billed_cost':Decimal(0),
+         'metered_cost_breakdown':resources,'adjustments':adjustments}
+    report=Decimal('1.16928530')
+    p=resource_credit_projection(SimpleNamespace(**doc),report,rates)
+    assert p['compute_meter_upper']==Decimal('1.17')
+    assert p['historical_unattributed_margin']==Decimal('0.02')
+    assert p['prospective_compute_exposure']==Decimal('29.08068800')
+    assert p['prospective_compute_arithmetic_pass'] and not p['original_gross_guard_pass'] and not p['launch_authorized']
+    for invalid in ({'billed_cost':Decimal('0.01')},
+                    {'adjustments':adjustments|{'Free Storage':Decimal('-1')}},
+                    {'adjustments':adjustments|{'Plan Cost':Decimal('1')}},
+                    {'metered_cost_breakdown':resources|{'Unknown':Decimal(0)}},
+                    {'metered_cost_breakdown':resources|{'Network Egress':Decimal('0.01')}},
+                    {'metered_cost':Decimal('3')}):
+        try:resource_credit_projection(SimpleNamespace(**(doc|invalid)),report,rates)
+        except ValueError:pass
+        else:raise AssertionError('ambiguous resource evidence accepted')
+    print('FREE_CREDIT_RESOURCE_SEPARATION_REGRESSION_PASS; ORIGINAL_GROSS_GUARD_PRESERVED',flush=True)
+
+
 def charge_attribution_diagnosis():
     import modal
     from datetime import datetime,timezone
@@ -603,6 +671,9 @@ def charge_attribution_diagnosis():
     numeric_fields('ATTRIBUTION_ADJUSTMENT_USD',after.adjustments)
     print('ATTRIBUTION_UNRECONCILED_GROSS_USD='+str(after.metered_cost-total),flush=True)
     print('ATTRIBUTION_OBSERVED_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
+    projection=resource_credit_projection(after,total,rates)
+    for key,value in projection.items():
+        print('RESOURCE_CREDIT_'+key.upper()+'='+str(value),flush=True)
     print('OBJECT_HOUR_REPORT_NOT_PER_SANDBOX_FINAL_SETTLEMENT; NO_RESERVATION_RELEASE_OR_LAUNCH_AUTHORITY',flush=True)
 
 
@@ -635,6 +706,8 @@ if __name__=='__main__':
         test_free_credit_projection()
     elif sys.argv[1:]==['--test-charge-attribution']:
         test_attribution()
+    elif sys.argv[1:]==['--test-resource-credit-projection']:
+        test_resource_credit_projection()
     elif sys.argv[1:]==['--charge-attribution-diagnosis']:
         charge_attribution_diagnosis()
     elif not sys.argv[1:]:
