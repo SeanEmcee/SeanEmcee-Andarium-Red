@@ -530,6 +530,82 @@ def failed_retry_diagnosis(*,third=False,fourth=False,fifth=False):
     return m,workspace.billing.rates()
 
 
+def summarize_attribution(rows,start,end):
+    """Only complete hourly buckets; no allocation or reservation release."""
+    from datetime import datetime,timedelta,timezone
+    if not isinstance(rows,list) or len(rows)>4096:
+        raise ValueError('billing report inventory outside reviewed bound')
+    seen=set(); totals={}; grand=Decimal(0)
+    for row in rows:
+        oid=row.object_id; stamp=row.interval_start; cost=row.cost
+        if not isinstance(oid,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}',oid):
+            raise ValueError('unreviewed report object identity')
+        if not isinstance(stamp,datetime):
+            raise ValueError('invalid report interval')
+        if stamp.tzinfo is None:stamp=stamp.replace(tzinfo=timezone.utc)
+        if stamp.utcoffset()!=timedelta(0) or not start<=stamp<end or stamp.minute or stamp.second or stamp.microsecond:
+            raise ValueError('invalid report interval')
+        if type(cost) is not Decimal or not cost.is_finite() or cost<0:
+            raise ValueError('invalid report cost')
+        key=(oid,stamp)
+        if key in seen:raise ValueError('duplicate report object-hour')
+        seen.add(key)
+        totals[oid]=totals.get(oid,Decimal(0))+cost
+        grand+=cost
+    return grand,totals
+
+
+def test_attribution():
+    from datetime import datetime,timedelta,timezone
+    from types import SimpleNamespace
+    start=datetime(2026,12,1,tzinfo=timezone.utc);end=start+timedelta(hours=2)
+    row=SimpleNamespace(object_id='ap-fixture',interval_start=start,cost=Decimal('0.25'))
+    other=SimpleNamespace(object_id='vo-fixture',interval_start=start,cost=Decimal('0.10'))
+    total,objects=summarize_attribution([row,other],start,end)
+    assert total==Decimal('0.35') and objects=={'ap-fixture':Decimal('0.25'),'vo-fixture':Decimal('0.10')}
+    for bad in ([row,row],[SimpleNamespace(object_id='ap-fixture',interval_start=end,cost=Decimal(1))],
+                [SimpleNamespace(object_id='ap-fixture',interval_start=start,cost=Decimal('NaN'))],
+                [SimpleNamespace(object_id='ap-fixture',interval_start=start,cost=Decimal('-1'))]):
+        try:summarize_attribution(bad,start,end)
+        except ValueError:pass
+        else:raise AssertionError('invalid attribution accepted')
+    print('FREE_CREDIT_ATTRIBUTION_BOUNDARY_REGRESSION_PASS; NO_PROVIDER_ACCESS',flush=True)
+
+
+def charge_attribution_diagnosis():
+    import modal
+    from datetime import datetime,timezone
+    from modal_prepare_once import verify_idle
+    meter,rates=failed_retry_diagnosis(fifth=True)
+    w=modal.Workspace.from_context();w.hydrate()
+    if w.name!='seanemcee':raise ValueError('workspace identity differs')
+    verify_idle()
+    if list(modal.Sandbox.list()):raise ValueError('active Sandbox inventory')
+    start=datetime(2026,12,1,tzinfo=timezone.utc)
+    end=datetime.now(timezone.utc).replace(minute=0,second=0,microsecond=0)
+    if not start<end<datetime(2027,1,1,tzinfo=timezone.utc):raise ValueError('billing cycle differs')
+    before=w.billing.summary(cycle='2026-12')
+    rows=w.billing.report(start=start,end=end,resolution='h')
+    total,objects=summarize_attribution(rows,start,end)
+    after=w.billing.summary(cycle='2026-12')
+    verify_idle()
+    if list(modal.Sandbox.list()):raise ValueError('workspace no longer idle')
+    for summary in (before,after):
+        if any(type(x) is not Decimal or not x.is_finite() for x in (summary.metered_cost,summary.billed_cost)) or summary.metered_cost<0 or summary.billed_cost!=0:
+            raise ValueError('billing safeguard rejected')
+    print('ATTRIBUTION_COMPLETE_HOURS_START='+start.isoformat()+' END='+end.isoformat(),flush=True)
+    print('ATTRIBUTION_ROW_COUNT='+str(len(rows)),flush=True)
+    for oid,cost in sorted(objects.items()):
+        print('ATTRIBUTION_OBJECT '+oid+' USD='+str(cost),flush=True)
+    print('ATTRIBUTION_REPORT_TOTAL_USD='+str(total),flush=True)
+    print('ATTRIBUTION_SUMMARY_BEFORE_USD='+str(before.metered_cost)+' AFTER_USD='+str(after.metered_cost),flush=True)
+    numeric_fields('ATTRIBUTION_RESOURCE_USD',after.metered_cost_breakdown)
+    numeric_fields('ATTRIBUTION_ADJUSTMENT_USD',after.adjustments)
+    print('ATTRIBUTION_UNRECONCILED_GROSS_USD='+str(after.metered_cost-total),flush=True)
+    print('ATTRIBUTION_OBSERVED_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
+    print('OBJECT_HOUR_REPORT_NOT_PER_SANDBOX_FINAL_SETTLEMENT; NO_RESERVATION_RELEASE_OR_LAUNCH_AUTHORITY',flush=True)
+
+
 def free_credit_diagnosis():
     from datetime import datetime,timezone
     meter,rates=failed_retry_diagnosis(fifth=True)
@@ -557,6 +633,10 @@ if __name__=='__main__':
         free_credit_diagnosis()
     elif sys.argv[1:]==['--test-free-credit-projection']:
         test_free_credit_projection()
+    elif sys.argv[1:]==['--test-charge-attribution']:
+        test_attribution()
+    elif sys.argv[1:]==['--charge-attribution-diagnosis']:
+        charge_attribution_diagnosis()
     elif not sys.argv[1:]:
         inspect_only()
     else:
