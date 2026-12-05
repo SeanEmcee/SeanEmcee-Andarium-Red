@@ -24,8 +24,9 @@ jobs:
           git diff --exit-code 42bbd5a035dba70d75c00fc808efdc47b8f308cf HEAD -- scripts tests integrate_andarium.py tools/modal_compact_entry.py tools/modal_compact_topology.py tools/modal_compact_guest.py tools/modal_compact_layer.py tools/modal_prepare_once.py tools/modal_dependency_ingress.py tools/modal_writable_push_route.py tools/modal_writable_runtime_retry.py tools/modal_writable_runtime_retry_probe.py docs/modal-preparation-owner-evidence.json docs/modal-writable-retry-authorization.json docs/modal-writable-corrected-authorization.json .github/workflows/andarium-writable-runtime-retry.yml
           git diff --exit-code c2db9b895742f740f0a4b8e6e550a5e4f269b5d5 HEAD -- docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json
           git diff --exit-code c1664a16376a14c59c067bc361ba7a4f66ae0f99 HEAD -- docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json
-          test ! -e docs/modal-compact-fourth-authorization.json
-          test ! -e docs/modal-compact-fourth-activation-decision.json
+          git diff --exit-code 98c70016ea68561105f7c0ef0d4ca0b67e896c4d HEAD -- docs/modal-compact-fourth-authorization.json docs/modal-compact-fourth-activation-decision.json
+          test ! -e docs/modal-compact-fifth-authorization.json
+          test ! -e docs/modal-compact-fifth-activation-decision.json
           git diff --exit-code e94e6fbae1ea523571ede427d2355dd4ab328a44 HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json
           test ! -e docs/modal-preparation-next-authorization.json
           python3 -m py_compile tools/modal_compact_launcher.py tools/test_modal_compact_launcher.py

@@ -115,7 +115,7 @@ def adapter():
     tx.modal=sdk
     with ExitStack() as stack:
         for k,v in {'require_runtime_qualification':Mock(),'verify_idle':Mock(),'pins':Mock(),
-            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_all_failed_attempts':Mock(),'absent':Mock(),
+            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_four_failed_attempts':Mock(),'absent':Mock(),
             'ROOT_SEAL':hashlib.sha256(root).hexdigest()}.items():
             stack.enter_context(patch.object(provider,k,v))
         with patch('modal_compact_launcher.validate_time',return_value=1100):
@@ -191,11 +191,31 @@ def adapter():
         last.object_id=provider.THIRD_FAILED_VM
         missing.side_effect=[None,None,None,None,FileExistsError('unexpected third result')]
         reject(lambda:provider.verify_all_failed_attempts(fake,vol,read_all),FileExistsError)
-    with patch.object(provider,'check_reservation',return_value=Decimal('8')):
-        assert provider.check_compact_reservation(None,None,None)==Decimal('8')
-    with patch.object(provider,'check_reservation',return_value=Decimal('8.00000001')):
+    fourth=b'fourth immutable failed attempt fixture'
+    fourth_vm=NS(object_id=provider.FOURTH_FAILED_VM,poll=Mock(return_value=137))
+    fake.Sandbox.from_id.side_effect=lambda value:{
+        provider.FAILED_VM:terminal,provider.SECOND_FAILED_VM:other,
+        provider.THIRD_FAILED_VM:last,provider.FOURTH_FAILED_VM:fourth_vm}[value]
+    def read_four(key,cap):
+        if key==provider.control(provider.FOURTH_GEN)+'attempt.json':return fourth
+        return read_all(key,cap)
+    with patch.object(provider,'FAILED_ATTEMPT_SHA',hashlib.sha256(raw).hexdigest()),patch.object(provider,'SECOND_FAILED_ATTEMPT_SHA',hashlib.sha256(second).hexdigest()),patch.object(provider,'THIRD_FAILED_ATTEMPT_SHA',hashlib.sha256(third).hexdigest()),patch.object(provider,'FOURTH_FAILED_ATTEMPT_SHA',hashlib.sha256(fourth).hexdigest()),patch.object(provider,'absent') as missing:
+        provider.verify_four_failed_attempts(fake,vol,read_four)
+        assert missing.call_count==8
+        reject(lambda:provider.verify_four_failed_attempts(fake,vol,read_all))
+        fourth_vm.poll.return_value=None
+        reject(lambda:provider.verify_four_failed_attempts(fake,vol,read_four))
+        fourth_vm.poll.return_value=137
+        fourth_vm.object_id='wrong'
+        reject(lambda:provider.verify_four_failed_attempts(fake,vol,read_four))
+        fourth_vm.object_id=provider.FOURTH_FAILED_VM
+        missing.side_effect=[None]*6+[FileExistsError('unexpected fourth result')]
+        reject(lambda:provider.verify_four_failed_attempts(fake,vol,read_four),FileExistsError)
+    with patch.object(provider,'check_reservation',return_value=Decimal('5')):
+        assert provider.check_compact_reservation(None,None,None)==Decimal('5')
+    with patch.object(provider,'check_reservation',return_value=Decimal('5.00000001')):
         reject(lambda:provider.check_compact_reservation(None,None,None))
-    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==22
+    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==25
     print('COMPACT_ADAPTER_SCOPE_SHARED_CAP_AND_SINGLE_USE_STATE_PASS; RUNTIME_LOCK_PRESERVED',flush=True)
 
 def mount_setup():

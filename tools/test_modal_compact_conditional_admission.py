@@ -58,15 +58,11 @@ def main():
     root=Path(__file__).resolve().parent.parent
     candidate=l.git(root,'rev-parse','HEAD').decode().strip()
     a.candidate(root,candidate)
-    # Replace the obsolete historical isolated-controller comparison only
-    # with the exact, reviewed recovery guard insertion. Preserve the
-    # previously qualified kernel path, mounts, preparation and restore.
-    path='tools/modal_isolated_prepare.py'
-    original=l.git(root,'show',a.FOURTH_BASE+':'+path).decode()
-    anchor="    identity(ident)\n    prefix(generation)\n    if (not generation.startswith('layer-')"
-    assert original.count(anchor)==1
-    gate="    identity(ident)\n    prefix(generation)\n    if generation.startswith('layer-compact-'):\n        from modal_compact_completion import FAILED_COMPACT_GENERATIONS\n        if generation in FAILED_COMPACT_GENERATIONS:\n            raise ValueError('consumed failed compact preparation is ineligible for recovery')\n    if (not generation.startswith('layer-')"
-    assert (root/path).read_text()==original.replace(anchor,gate)
+    # Preserve the previously qualified isolated controller and streaming
+    # implementation byte-for-byte; only the compact generation constants
+    # change the consumed-generation exclusion.
+    for path in ('tools/modal_isolated_prepare.py','tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
+        assert (root/path).read_bytes()==l.git(root,'show',a.FIFTH_BASE+':'+path)
     reject(lambda:l.main(['--once']))
     reject(lambda:l.main(['--admission-check']))
     class NoProvider:
@@ -193,7 +189,7 @@ def main():
         for generation in FAILED_COMPACT_GENERATIONS:
             _,e,f,*_=setup(parent,approval(parent)|{'generation':generation})
             reject(lambda:check(env=e,fetch=f))
-        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS,*provider.THIRD_FAILED_RECORDS):
+        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS,*provider.THIRD_FAILED_RECORDS,*provider.FOURTH_FAILED_RECORDS):
             checkout(candidate)
             (repo/record).write_text('{}')
             l.git(repo,'add','--',record)

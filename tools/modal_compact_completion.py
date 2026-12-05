@@ -24,7 +24,8 @@ CONSUMED_GEN='layer-compact-dedup-20261204-preparation-once'
 RETRY_GEN='layer-compact-dedup-20261204-preparation-retry-once'
 THIRD_GEN='layer-compact-dedup-20261204-preparation-third-once'
 FOURTH_GEN='layer-compact-dedup-20261204-preparation-fourth-once'
-FAILED_COMPACT_GENERATIONS=(CONSUMED_GEN, RETRY_GEN, THIRD_GEN)
+FIFTH_GEN='layer-compact-dedup-20261204-preparation-fifth-once'
+FAILED_COMPACT_GENERATIONS=(CONSUMED_GEN, RETRY_GEN, THIRD_GEN, FOURTH_GEN)
 CONTROL_BYTES=4096+8192
 FORMAT='ANDLAYER-C1'
 

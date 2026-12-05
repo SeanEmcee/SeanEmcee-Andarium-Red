@@ -120,7 +120,7 @@ def main():
     except ValueError as exc:
         assert str(exc)=='unreviewed compact recovery generation',str(exc)
     else:raise AssertionError('unknown compact generation fell through to legacy recovery')
-    print('ALL_THREE_CONSUMED_COMPACT_GENERATIONS_REJECTED_AT_RECOVERY_BOUNDARY',flush=True)
+    print('ALL_FOUR_CONSUMED_COMPACT_GENERATIONS_REJECTED_AT_RECOVERY_BOUNDARY',flush=True)
     for change in ({'run_attempt':2},{'conclusion':'failure'},{'path':auth.WORKFLOW}):
         reject(lambda change=change:invoke({'runs/101':encode(meta|change)}))
         reject(lambda change=change:invoke({'runs/102':encode(accmeta|change)}))

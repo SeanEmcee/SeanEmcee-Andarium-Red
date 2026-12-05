@@ -1,8 +1,8 @@
-name: Andarium Red - fourth corrected compact preparation once
+name: Andarium Red - fifth corrected compact preparation once
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['docs/modal-compact-fourth-authorization.json']
+    paths: ['docs/modal-compact-fifth-authorization.json']
 permissions:
   contents: read
   actions: read

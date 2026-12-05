@@ -56,10 +56,10 @@ def authenticate(run_id,source,generation,ident,seal,size,read_receipt,deadline,
     and a bounded reader of the exact retained candidate receipts. This is
     not full payload readback or a substitute for fresh restore authorization.
     """
-    from modal_compact_completion import FAILED_COMPACT_GENERATIONS, FOURTH_GEN
+    from modal_compact_completion import FAILED_COMPACT_GENERATIONS, FIFTH_GEN
     if generation in FAILED_COMPACT_GENERATIONS:
         raise ValueError('consumed failed compact preparation is ineligible for recovery')
-    if generation==FOURTH_GEN:
+    if generation==FIFTH_GEN:
         from modal_compact_acceptance import authenticate_compact
         return authenticate_compact(run_id,source,generation,ident,seal,size,read_receipt,deadline,
             acceptance_run=acceptance_run,acceptance_source=acceptance_source,compact_cap=compact_cap,fetch=fetch)

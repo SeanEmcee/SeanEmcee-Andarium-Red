@@ -16,7 +16,7 @@ from modal_writable_push_route import push_delta
 
 BASE='ee67b5c89048eec2336b6a4be4bc7e68be23999d'
 OWNER='SeanEmcee'
-DECISION='docs/modal-compact-fourth-activation-decision.json'
+DECISION='docs/modal-compact-fifth-activation-decision.json'
 WORKFLOW='andarium-compact-conditional-admission-review.yml'
 STEP='Test conditional admission and authenticate prior review evidence'
 MARKERS=('COMPACT_CONDITIONAL_ADMISSION_GATES_PASS; NO_PROVIDER_ACCESS',
@@ -111,25 +111,44 @@ EXTRA=(*EXTRA,
         'FOURTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=24.16932453 COMPUTE_RESERVE_USD=1.33603200',
         'ALL_THREE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
 )
+FIFTH_BASE='6b83f63464207043aa6b899f90147e16a387f752'
+PRIOR=(*PRIOR,(47449943195,145448857482,'e893d6c6e11e5fff4eb7a2a7fd56d062a27a46d4',WORKFLOW,STEP,MARKERS),
+    (47452899085,145458957025,'3e3765cfcfbc67e5e0fa2ed8a3f74e107c617012','andarium-large-git-inventory-review.yml',
+     'Reproduce oversized actual Git tree and verify bounded offline inventory',
+     ('ACTUAL_LARGE_PINNED_TREE_REPORT_PASS bytes=9400000 records=40000 unique=4097',
+      'ACTUAL_TREE_STREAM_BOUNDS_MISSING_OBJECT_AND_DEADLINE_PASS; NO_PROVIDER_ACCESS')),
+)
+EXTRA=(*EXTRA,
+    (47453132769,145459742338,FIFTH_BASE,
+     '.github/workflows/andarium-source-prep-admission-evidence.yml','evidence',
+     (('Read authenticated billing breakdown and exact SDK capabilities',
+       ('FIRST_THREE_FAILED_COMPACT_RECEIPTS_AND_TERMINATIONS_REVERIFIED',
+        'FAILED_FOURTH_RESULT_ABSENT','FAILED_FOURTH_MANIFEST_ABSENT',
+        'FAILED_FOURTH_TERMINATED=sb-01M91QYV3834PRGAEQ162X11A7 STATUS=137',
+        'CONSUMED_FOURTH_ATTEMPT_SHA256=8b8e5c687d272d6f3e449f078f3140492fb866f227958b68aac717907106bb63',
+        'FIFTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=27.54932453 COMPUTE_RESERVE_USD=1.33603200',
+        'ALL_FOUR_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
+)
 DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/modal_compact_provider.py',
        'M\ttools/modal_compact_execution.py',
        'M\ttools/modal_compact_launcher.py',
        'M\ttools/modal_compact_acceptance.py',
        'M\ttools/modal_authenticated_recovery.py',
-       'M\ttools/modal_isolated_prepare.py',
        'M\t.github/workflows/andarium-compact-preparation-once.yml',
        'M\t.github/workflows/andarium-compact-acceptance.yml',
+       'M\t.github/workflows/andarium-compact-launcher-review.yml',
+       'M\t.github/workflows/andarium-compact-provider.yml',
+       'M\t.github/workflows/andarium-compact-acceptance-review.yml',
+       'M\t.github/workflows/andarium-readonly-runtime-evidence.yml',
+       'M\t.github/workflows/andarium-compact-conditional-admission-review.yml',
+       'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md',
        'M\ttools/modal_compact_conditional_admission.py',
        'M\ttools/test_modal_compact_conditional_admission.py',
        'M\ttools/test_modal_compact_provider.py',
        'M\ttools/test_modal_compact_acceptance_adapter.py',
        'M\ttools/test_modal_compact_acceptance.py',
-       'M\t.github/workflows/andarium-compact-launcher-review.yml',
-       'M\t.github/workflows/andarium-compact-provider.yml',
-       'M\t.github/workflows/andarium-compact-acceptance-review.yml',
-       'M\t.github/workflows/andarium-readonly-runtime-evidence.yml',
-       'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
+       'A\ttools/test_modal_fifth_scale.py'}
 
 def authenticate_retry_evidence(deadline,fetch):
     from modal_compact_acceptance import RunEvidence
@@ -159,7 +178,7 @@ def sha(value):
 
 def candidate(root,source):
     # Production source must be the exact independently reviewed integration.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,FOURTH_BASE]:
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,FIFTH_BASE]:
         raise ValueError('activation candidate is not the exact reviewed successor')
     verify_consumed_source(root,source)
     changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
@@ -183,7 +202,7 @@ def strict_json(raw):
 def clean(root):
     if git(root,'status','--porcelain','--untracked-files=all'):
         raise ValueError('conditional admission checkout is not clean')
-    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json','docs/modal-compact-fourth-final-dashboard.json'):
+    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json','docs/modal-compact-fourth-final-dashboard.json','docs/modal-compact-fifth-final-dashboard.json'):
         path=root/name
         if path.exists() or path.is_symlink():
             raise ValueError('competing authorization or premature acceptance')

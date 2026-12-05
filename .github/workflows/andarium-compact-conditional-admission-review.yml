@@ -13,7 +13,7 @@ jobs:
   review:
     if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,3 +28,7 @@ jobs:
           timeout 45s python3 -B tools/test_modal_compact_acceptance.py
           timeout 45s env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_execution as t; t.command_protocol()'
           timeout 120s python3 -B tools/modal_compact_conditional_admission.py --historical
+      - name: Measure large unique Git inventory and full logical layer persistence without provider access
+        run: |
+          set -euo pipefail
+          timeout 480s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_fifth_scale.py
