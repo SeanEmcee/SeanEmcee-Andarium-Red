@@ -176,14 +176,25 @@ def authenticate_retry_evidence(deadline,fetch):
 def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
+SCALE_REVIEW_BASE='5393c205a575a3a81444f8b9f1bbf293c32c1902'
+SCALE_REVIEW_DELTA={'M\ttools/modal_compact_conditional_admission.py',
+                    'M\ttools/test_modal_compact_conditional_admission.py',
+                    'M\t.github/workflows/andarium-compact-conditional-admission-review.yml',
+                    'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
+
 def candidate(root,source):
-    # Production source must be the exact independently reviewed integration.
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,FIFTH_BASE]:
-        raise ValueError('activation candidate is not the exact reviewed successor')
+    # The first fifth-source review hit a GitHub HTTP 503 before local
+    # scale testing. It cannot authorize execution. Admit only the exact
+    # reviewed successor; retain the full original integration delta.
+    def exact_delta(commit,parent,expected):
+        if not sha(commit) or git(root,'rev-list','--parents','-n','1',commit).decode().split()!=[commit,parent]:
+            raise ValueError('activation candidate is not the exact reviewed successor')
+        changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',commit).decode().splitlines()
+        if set(changes)!=expected or len(changes)!=len(expected):
+            raise ValueError('activation candidate contains unrelated changes')
+    exact_delta(SCALE_REVIEW_BASE,FIFTH_BASE,DELTA)
+    exact_delta(source,SCALE_REVIEW_BASE,SCALE_REVIEW_DELTA)
     verify_consumed_source(root,source)
-    changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
-    if set(changes)!=DELTA or len(changes)!=len(DELTA):
-        raise ValueError('activation candidate contains unrelated changes')
 
 def strict_json(raw):
     # JSON's default last-key-wins behavior is unsuitable for an immutable

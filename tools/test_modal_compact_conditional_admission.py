@@ -58,6 +58,8 @@ def main():
     root=Path(__file__).resolve().parent.parent
     candidate=l.git(root,'rev-parse','HEAD').decode().strip()
     a.candidate(root,candidate)
+    reject(lambda:a.candidate(root,a.SCALE_REVIEW_BASE))
+    reject(lambda:a.candidate(root,a.FIFTH_BASE))
     # Preserve the previously qualified isolated controller and streaming
     # implementation byte-for-byte; only the compact generation constants
     # change the consumed-generation exclusion.
