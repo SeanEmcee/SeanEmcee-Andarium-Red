@@ -11,10 +11,12 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from time import monotonic
 
 from modal_gitiles_acquisition import Acquisition, PHASES
 from modal_gitiles_metadata import REVISION, ROOT, INVENTORY_SHA, REPORT_SHA, TOTAL
+from modal_gitiles_receipt import BODY_CAP, encode, publish
 
 
 def sync_directory(path):
@@ -64,6 +66,7 @@ def run_once(journal, sockets, seconds, fixture_ca=None):
     # before intent publication. Never remove it on failure.
     journal.mkdir(mode=0o700)
     proc = None
+    stage = None
     report = {'state': 'incomplete', 'counters': None,
               'error_type': None, 'live_admitted': False, 'public_transport_qualified': False}
     try:
@@ -73,11 +76,12 @@ def run_once(journal, sockets, seconds, fixture_ca=None):
                'end': end, 'body_reservation': TOTAL, 'scope': 'offline-fixture'})
         if monotonic() >= end:
             raise TimeoutError('deadline before worker launch')
+        stage = tempfile.TemporaryFile(dir=journal)
         fds = tuple(s.fileno() for s in sockets)
         cmd = [sys.executable, '-B', '-E', '-s', str(Path(__file__).resolve()),
                '--worker', str(os.getpid()), repr(end),
-               str(fixture_ca) if fixture_ca is not None else '', *map(str, fds)]
-        proc = subprocess.Popen(cmd, pass_fds=fds, stdin=subprocess.DEVNULL,
+               str(fixture_ca) if fixture_ca is not None else '', str(stage.fileno()), *map(str, fds)]
+        proc = subprocess.Popen(cmd, pass_fds=(*fds, stage.fileno()), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 env={'PATH': '/usr/bin:/bin', 'LANG': 'C'})
         for s in sockets:
@@ -95,10 +99,14 @@ def run_once(journal, sockets, seconds, fixture_ca=None):
                 receipt['state'] not in ('rejected', 'verified') or type(receipt['counters']) is not dict):
             raise ValueError('worker receipt invalid')
         report.update(receipt)
+        if report['state'] == 'verified':
+            stage.seek(0)
+            raw_bodies = stage.read(BODY_CAP+1)
+            return publish(journal, raw_bodies, report, end)
     except (TimeoutError, subprocess.TimeoutExpired) as exc:
-        report.update(state='deadline', error_type=type(exc).__name__)
+        report.update(state='deadline', counters=None, error_type=type(exc).__name__)
     except (OSError, ValueError, KeyError) as exc:
-        report.update(state='incomplete', error_type=type(exc).__name__)
+        report.update(state='incomplete', counters=None, error_type=type(exc).__name__)
     finally:
         for s in sockets:
             s.close()
@@ -107,11 +115,13 @@ def run_once(journal, sockets, seconds, fixture_ca=None):
                 proc.kill()
             proc.wait()
             proc.stdout.close()
+        if stage is not None:
+            stage.close()
     record(journal/'result.json', report)
     return report
 
 
-def worker(parent, end, ca, fds):
+def worker(parent, end, ca, stage_fd, fds):
     # Linux offline worker: parent loss must not leave a continuing worker.
     # Check parent again after arming to cover death during startup.
     libc = ctypes.CDLL(None, use_errno=True)
@@ -131,6 +141,9 @@ def worker(parent, end, ca, fds):
         for s in sockets:
             result = c.exchange(s, fixture_ca=ca or None)
         if result is not None:
+            # The parent receives exact raw bodies on a private inherited file.
+            with os.fdopen(stage_fd, 'wb') as stage:
+                stage.write(encode(c.bodies))
             state = 'verified'
     except Exception as exc:
         error = type(exc).__name__
@@ -144,6 +157,6 @@ def worker(parent, end, ca, fds):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 9 or sys.argv[1] != '--worker':
+    if len(sys.argv) != 10 or sys.argv[1] != '--worker':
         raise SystemExit('offline supervisor worker only')
-    worker(int(sys.argv[2]), float(sys.argv[3]), sys.argv[4], list(map(int, sys.argv[5:])))
+    worker(int(sys.argv[2]), float(sys.argv[3]), sys.argv[4], int(sys.argv[5]), list(map(int, sys.argv[6:])))
