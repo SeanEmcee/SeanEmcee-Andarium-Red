@@ -1,0 +1,85 @@
+name: Andarium Red - existing environment metadata inspection
+on:
+  push:
+    branches: [review/modal-existing-environment-20261204]
+    paths: ['.github/workflows/andarium-existing-environment-inspection.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  evidence:
+    if: github.ref == 'refs/heads/review/modal-existing-environment-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Protect exact qualified candidate and owner records
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '3eb72f835689c6babf61668296ed405df1510e3f'
+          test "$(git diff --name-status --no-renames HEAD^ HEAD)" = "$(printf 'A\t.github/workflows/andarium-existing-environment-inspection.yml')"
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          PYTHONPATH=tools python3 -B -c 'import modal_compact_conditional_admission as a; from pathlib import Path; a.candidate(Path.cwd(),"3eb72f835689c6babf61668296ed405df1510e3f")'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install exact previously reviewed SDK without provider credentials
+        run: |
+          set -euo pipefail
+          python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          python -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Read existing workspace environment container and sandbox metadata only
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 65s python3 -B - <<'PY'
+          import importlib.metadata
+          import itertools
+          import json
+          import subprocess
+          from datetime import datetime, timezone
+          import modal
+          if importlib.metadata.version('modal') != '1.6.4':
+              raise ValueError('reviewed SDK differs')
+          workspace=modal.Workspace.from_context()
+          workspace.hydrate()
+          if workspace.name!='seanemcee':
+              raise ValueError('workspace scope differs')
+          envs=list(itertools.islice(modal.Environment.objects.list(),65))
+          if len(envs)!=1 or envs[0].name!='main':
+              raise ValueError('workspace environment scope differs; no inspection beyond reviewed scope')
+          volumes=list(itertools.islice(modal.Volume.objects.list(environment_name='main'),65))
+          if len(volumes)!=1 or volumes[0].name!='andarium-red-cache':
+              raise ValueError('reviewed Volume inventory differs')
+          def inventory():
+              raw=subprocess.check_output(['modal','container','list','--env','main','--json'],timeout=15)
+              if not 0<len(raw)<=262144:
+                  raise ValueError('container metadata outside bound')
+              rows=json.loads(raw)
+              if not isinstance(rows,list) or len(rows)>64 or any(not isinstance(row,dict) for row in rows):
+                  raise ValueError('unexpected container inventory')
+              sandboxes=list(itertools.islice(modal.Sandbox.list(),65))
+              if len(sandboxes)>64:
+                  raise ValueError('sandbox inventory outside bound')
+              return len(rows),len(sandboxes)
+          first=inventory()
+          second=inventory()
+          print('EXISTING_ENVIRONMENT_METADATA_OBSERVED_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
+          print('EXISTING_REVIEWED_WORKSPACE_SCOPE_PASS',flush=True)
+          print('EXISTING_REVIEWED_VOLUME_SCOPE_PASS',flush=True)
+          print('EXISTING_CONTAINER_COUNTS='+str(first[0])+','+str(second[0]),flush=True)
+          print('EXISTING_SANDBOX_COUNTS='+str(first[1])+','+str(second[1]),flush=True)
+          print('EXISTING_EXECUTION_ENVIRONMENT='+('NONE_OBSERVED' if first==second==(0,0) else 'PRESENT_OR_CHANGING_NOT_AUTHORIZED_FOR_REUSE'),flush=True)
+          print('EXISTING_ENVIRONMENT_METADATA_ONLY_PASS; NO_ALLOCATION_NO_EXEC_NO_PROVIDER_WRITES_NO_PAYLOAD_READS_NO_LAUNCH_AUTHORITY',flush=True)
+          PY
