@@ -25,6 +25,7 @@ MARKERS=(MARKER,'COMPACT_CONDITIONAL_ADMISSION_GATES_PASS; NO_PROVIDER_ACCESS',
 REPO='SeanEmcee/SeanEmcee-Andarium-Red'
 DIR='.github/workflows/'
 JOBS={"andarium-compact-acceptance-review.yml":["review"],"andarium-compact-activation-review.yml":["review"],"andarium-compact-admission-review.yml":["review"],"andarium-compact-conditional-admission-review.yml":["review"],"andarium-compact-execution.yml":["regression"],"andarium-compact-exposure.yml":["evidence"],"andarium-compact-launcher-review.yml":["review"],"andarium-compact-orchestration.yml":["regression"],"andarium-compact-provider.yml":["regression"],"andarium-compact-snapshot.yml":["regression"],"andarium-large-git-inventory-review.yml":["review","promisor"]}
+READONLY_EVIDENCE='andarium-readonly-runtime-evidence.yml'
 ABSENT=('docs/modal-preparation-next-authorization.json',
         'docs/modal-compact-sixth-activation-decision.json',
         'docs/modal-compact-sixth-authorization.json',
@@ -48,7 +49,7 @@ def one(s,old,new):
     return s.replace(old,new)
 
 def wrapped(text,name):
-    if name not in JOBS:raise ValueError('unreviewed historical workflow')
+    if name not in JOBS and name!=READONLY_EVIDENCE:raise ValueError('unreviewed historical workflow')
     if '\n  actions: read\n' not in text:
         text=one(text,'permissions:\n  contents: read\n',
                  'permissions:\n  contents: read\n  actions: read\n')
@@ -79,7 +80,7 @@ def wrapped(text,name):
             else:block.insert(1,"        if: steps.promotion_gate.outputs.route == 'historical'\n")
             result.extend(block)
         i=end
-    if routes!=len(JOBS[name]):raise ValueError('historical job inventory differs')
+    if routes!=(1 if name==READONLY_EVIDENCE else len(JOBS[name])):raise ValueError('historical job inventory differs')
     return ''.join(result)
 
 def values(raw):
@@ -182,7 +183,8 @@ def route(root,env,name,*,fetch_json=None,fetch_evidence=None):
     from modal_qualification_admission import check_event
     from modal_compact_conditional_admission import candidate,strict_json
     check_event(env)
-    if name not in JOBS or env.get('GITHUB_JOB') not in JOBS[name]:
+    allowed=['evidence'] if name==READONLY_EVIDENCE else JOBS.get(name,[])
+    if env.get('GITHUB_JOB') not in allowed:
         raise ValueError('unreviewed historical job identity')
     path=Path(env['GITHUB_EVENT_PATH'])
     if not 0<path.stat().st_size<=8*1024**2:raise ValueError('push event outside bound')
@@ -196,8 +198,12 @@ def route(root,env,name,*,fetch_json=None,fetch_evidence=None):
         raise ValueError('promotion checkout differs')
     git(root,'merge-base','--is-ancestor',before,source)
     from modal_promotion_queue import PROMOTED,candidate as queue_candidate,discover_queue
-    from modal_sixth_rejected_submission import REJECTED,candidate as correction_candidate,authenticate_successor
-    if before==REJECTED:
+    from modal_sixth_rejected_submission import REJECTED,INTEGRATION_BASE,candidate as correction_candidate,authenticate_successor
+    if name==READONLY_EVIDENCE and before!=INTEGRATION_BASE:
+        return 'historical'
+    if before in (REJECTED,INTEGRATION_BASE):
+        if git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,before]:
+            raise ValueError('correction promotion must be exact direct successor')
         from modal_compact_activation_review import github_read
         correction_candidate(root,source)
         authenticate_successor(source,monotonic()+40,fetch=github_read if fetch_evidence is None else fetch_evidence)

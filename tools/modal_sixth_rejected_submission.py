@@ -25,6 +25,14 @@ STEP='Test exact rejected-submission recovery and authenticate no-provider failu
 MARKERS=('SIXTH_REJECTED_SUBMISSION_SOURCE_AND_ROUTE_PASS; NO_PROVIDER_ACCESS',
          'SIXTH_REJECTED_TIMESTAMP_FAILURE_AND_SKIPPED_PREPARE_AUTHENTICATED; NO_PROVIDER_ACCESS')
 EXPECTED_DELTA={tuple(x) for x in [["M","tools/modal_compact_provider.py"],["M","tools/modal_compact_launcher.py"],["M","tools/modal_compact_conditional_admission.py"],["M","tools/modal_compact_acceptance.py"],["M","tools/modal_promotion_guard.py"],["M",".github/workflows/andarium-compact-preparation-once.yml"],["M","docs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md"],["A","tools/modal_sixth_rejected_submission.py"],["A","tools/test_modal_sixth_rejected_submission.py"],["A",".github/workflows/andarium-sixth-rejected-submission-review.yml"]]}
+INTEGRATION_BASE='36f949ff8b424c8b2510dd62f305e69b61590baa'
+INTEGRATION_BRANCH='review/modal-sixth-evidence-routing-36f949ff-20261205'
+INTEGRATION_WORKFLOW='andarium-sixth-evidence-integration-review.yml'
+INTEGRATION_STEP='Qualify exact successor and authenticate preserved review'
+INTEGRATION_MARKERS=(MARKERS[0], 'SIXTH_EVIDENCE_TRANSPORT_AND_ANCESTRY_PASS; NO_PROVIDER_ACCESS', 'SIXTH_ORIGINAL_REVIEW_REJECTION_AND_READONLY_AUTHENTICATED; NO_PROVIDER_ACCESS')
+INTEGRATION_DELTA={tuple(x) for x in [["M","tools/modal_authenticated_recovery.py"],["M","tools/modal_sixth_rejected_submission.py"],["M","tools/modal_compact_acceptance.py"],["M","tools/modal_promotion_guard.py"],["M","tools/test_modal_sixth_rejected_submission.py"],["M","docs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md"],["A",".github/workflows/andarium-sixth-evidence-integration-review.yml"],["M",".github/workflows/andarium-readonly-runtime-evidence.yml"]]}
+ORIGINAL_REVIEW_RUN=47492706943
+ORIGINAL_REVIEW_JOB=145588840767
 RUN=47491907097
 ROUTE_JOB=145586325098
 PREPARE_JOB=145586359651
@@ -49,7 +57,7 @@ def rejected_lineage(root,source):
     if old.get('reviewed_source')!=ACTIVATION or old.get('dashboard',{}).get('observed_utc')!='REPLACE_WITH_FRESH_UTC_TIME':
         raise ValueError('not the exact rejected timestamp record')
 
-def candidate(root,source):
+def original_candidate_lineage(root,source):
     if not isinstance(source,str) or not SHA.fullmatch(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,REJECTED]:
         raise ValueError('correction source is not exact rejected commit successor')
     rows=delta(root,source)
@@ -61,10 +69,30 @@ def candidate(root,source):
     from modal_compact_conditional_admission import candidate as original_candidate
     original_candidate(root,QUALIFIED)
 
+def candidate(root,source):
+    if source==INTEGRATION_BASE:
+        original_candidate_lineage(root,source)
+        return
+    if not isinstance(source,str) or not SHA.fullmatch(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,INTEGRATION_BASE]:
+        raise ValueError('integration source must be exact first correction successor')
+    rows=delta(root,source)
+    if len(rows)!=len(INTEGRATION_DELTA) or {tuple(r.split('\t')) for r in rows}!=INTEGRATION_DELTA:
+        raise ValueError('integration source contains unreviewed changes')
+    original_candidate_lineage(root,INTEGRATION_BASE)
+    from modal_promotion_guard import wrapped,DIR,READONLY_EVIDENCE
+    path=DIR+READONLY_EVIDENCE
+    if git(root,'show',source+':'+path).decode()!=wrapped(git(root,'show',INTEGRATION_BASE+':'+path).decode(),READONLY_EVIDENCE):
+        raise ValueError('historical read-only workflow body or trigger differs')
+    rejected_lineage(root,source)
+    if git(root,'ls-tree','--name-only',source,'--',CORRECTION,'docs/modal-compact-sixth-final-dashboard.json','docs/modal-preparation-next-authorization.json'):
+        raise ValueError('integration source contains new owner authority')
+
 def authorization_path(root,source,parent,changes):
     if tuple(changes)==('A\t'+CORRECTION,):
         if git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,parent] or delta(root,source)!=('A\t'+CORRECTION,):
             raise ValueError('correction must be sole direct owner addition')
+        if parent==INTEGRATION_BASE:
+            raise ValueError('original correction transport failed; integrated successor required')
         candidate(root,parent)
         rejected_lineage(root,source)
         return CORRECTION
@@ -134,16 +162,28 @@ def authenticate_successor(source,deadline,*,fetch=None):
     if not isinstance(source,str) or not SHA.fullmatch(source):
         raise ValueError('exact recovery source required')
     remaining(deadline)
-    raw=fetch(ROOT+'workflows/'+WORKFLOW+'/runs?event=push&head_sha='+source+'&per_page=100',META_CAP,deadline)
+    historical=source==INTEGRATION_BASE
+    if not historical:
+        # The original review must remain independently authenticated.
+        authenticate_successor(INTEGRATION_BASE,deadline,fetch=fetch)
+    workflow=WORKFLOW if historical else INTEGRATION_WORKFLOW
+    branch=BRANCH if historical else INTEGRATION_BRANCH
+    step=STEP if historical else INTEGRATION_STEP
+    expected=MARKERS if historical else INTEGRATION_MARKERS
+    raw=fetch(ROOT+'workflows/'+workflow+'/runs?event=push&head_sha='+source+'&per_page=100',META_CAP,deadline)
     if not isinstance(raw,bytes) or not 0<len(raw)<=META_CAP:
         raise ValueError('successor workflow inventory outside bound')
     rows=json.loads(raw)
     if rows.get('total_count')!=1 or not isinstance(rows.get('workflow_runs'),list) or len(rows['workflow_runs'])!=1:
         raise ValueError('unique correction source review required')
     rid=rows['workflow_runs'][0].get('id')
-    run=RunEvidence(rid,source,'.github/workflows/'+WORKFLOW,{'review'},deadline,fetch,branch=BRANCH)
-    markers,_=run.markers('review',STEP,MARKERS,181)
-    if tuple(markers)!=MARKERS:
+    if historical and rid!=ORIGINAL_REVIEW_RUN:
+        raise ValueError('original review run identity differs')
+    run=RunEvidence(rid,source,'.github/workflows/'+workflow,{'review'},deadline,fetch,branch=branch)
+    if historical and run.jobs['review']['id']!=ORIGINAL_REVIEW_JOB:
+        raise ValueError('original review job identity differs')
+    markers,_=run.markers('review',step,expected,181)
+    if tuple(markers)!=expected:
         raise ValueError('correction review receipts differ')
     run.meta()
     return rid

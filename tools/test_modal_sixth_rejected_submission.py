@@ -11,7 +11,7 @@ from modal_compact_conditional_admission import identity,conditional_admission,f
 from modal_compact_provider import reviewed_approval
 from modal_compact_topology import CompactCapacity
 from modal_compact_completion import check_sixth_dashboard
-from modal_promotion_guard import push_filters,JOBS,DIR
+from modal_promotion_guard import push_filters,JOBS,DIR,READONLY_EVIDENCE,wrapped,route as promotion_route
 import modal_compact_conditional_admission as admission
 
 def reject(fn):
@@ -26,8 +26,8 @@ def main():
     reject(lambda:candidate(root,REJECTED))
     # Check every actual trigger for the source promotion and owner-only push.
     workflows=git(root,'ls-tree','-r','--name-only',source,'--',DIR).decode().splitlines()
-    assert len(workflows)==98
-    changes=git(root,'diff','--name-only','--no-renames',REJECTED,source).decode().splitlines()
+    assert len(workflows)==99
+    changes=git(root,'diff','--name-only','--no-renames',INTEGRATION_BASE,source).decode().splitlines()
     def classify(paths):
         found=set()
         for p in workflows:
@@ -35,7 +35,18 @@ def main():
             if filters and PRODUCTION in filters['branches'] and any(re.fullmatch(re.escape(v).replace(r'\*','[^/]*'),c) for v in filters['paths'] for c in paths):
                 found.add(p.removeprefix(DIR))
         return found
-    assert classify(changes)=={'andarium-compact-launcher-review.yml','andarium-compact-conditional-admission-review.yml'}
+    affected=classify(changes)
+    assert affected=={READONLY_EVIDENCE},affected
+    old=git(root,'show',INTEGRATION_BASE+':'+DIR+READONLY_EVIDENCE).decode()
+    new=git(root,'show',source+':'+DIR+READONLY_EVIDENCE).decode()
+    assert new==wrapped(old,READONLY_EVIDENCE)
+    print('INTEGRATION_PRODUCTION_TRIGGER_INVENTORY='+json.dumps(sorted(affected)),flush=True)
+    isolated=set()
+    for path in workflows:
+        f=push_filters(git(root,'show',source+':'+path).decode())
+        if f and INTEGRATION_BRANCH in f['branches'] and any(re.fullmatch(re.escape(v).replace(r'\*','[^/]*'),c) for v in f['paths'] for c in changes):
+            isolated.add(path.removeprefix(DIR))
+    assert isolated=={INTEGRATION_WORKFLOW},isolated
     assert classify([CORRECTION])=={'andarium-compact-preparation-once.yml'}
     with tempfile.TemporaryDirectory(prefix='sixth-rejected-') as td:
         repo=Path(td)/'repo';event=Path(td)/'event.json'
@@ -59,8 +70,27 @@ def main():
         checkout(REJECTED)
         original=json.loads((repo/ORIGINAL).read_bytes())
         reject(lambda:route(repo,env_for(REJECTED,ACTIVATION)))
+        checkout(INTEGRATION_BASE)
+        candidate(repo,INTEGRATION_BASE)
+        old_doc=json.loads(json.dumps(original));old_doc['reviewed_source']=INTEGRATION_BASE
+        old_doc['dashboard']['observed_utc']=datetime.now(timezone.utc).isoformat()
+        old_owner=add(CORRECTION,old_doc)
+        reject(lambda:route(repo,env_for(old_owner,INTEGRATION_BASE)))
         checkout(source)
-        reject(lambda:route(repo,env_for(source,REJECTED)))
+        reject(lambda:route(repo,env_for(source,INTEGRATION_BASE)))
+        promotion_env=env_for(source,INTEGRATION_BASE)|{'GITHUB_JOB':'evidence'}
+        with patch('modal_sixth_rejected_submission.authenticate_successor') as review:
+            assert promotion_route(repo,promotion_env,READONLY_EVIDENCE)=='promotion'
+            assert review.call_count==1 and review.call_args.args[0]==source
+            review.side_effect=ValueError('unqualified review')
+            reject(lambda:promotion_route(repo,promotion_env,READONLY_EVIDENCE))
+        reject(lambda:promotion_route(repo,promotion_env|{'GITHUB_JOB':'prepare'},READONLY_EVIDENCE))
+        reject(lambda:promotion_route(repo,promotion_env|{'GITHUB_RUN_ATTEMPT':'2'},READONLY_EVIDENCE))
+        assert promotion_route(repo,env_for(source,REJECTED)|{'GITHUB_JOB':'evidence'},READONLY_EVIDENCE)=='historical'
+        git(repo,'commit','--quiet','--allow-empty','-m','unreviewed descendant')
+        unreviewed=git(repo,'rev-parse','HEAD').decode().strip()
+        reject(lambda:candidate(repo,unreviewed))
+        checkout(source)
         doc=json.loads(json.dumps(original));doc['reviewed_source']=source
         doc['dashboard']['observed_utc']=datetime.now(timezone.utc).isoformat()
         current,env=setup(doc)
@@ -100,6 +130,53 @@ def main():
         cur=git(repo,'rev-parse','HEAD').decode().strip()
         reject(lambda:route(repo,env_for(cur,current)))
         reject(lambda:authorization_commit_path(repo,cur))
+    # Execute the real transport, mocking only its bounded gh subprocess.
+    import modal_authenticated_recovery as auth
+    from types import SimpleNamespace
+    prefix='repos/'+REPO+'/actions/'
+    endpoint=lambda w:prefix+'workflows/'+w+'/runs?event=push&head_sha='+source+'&per_page=100'
+    with patch.object(auth.subprocess,'run',return_value=SimpleNamespace(stdout=b'{}')) as proc:
+        for w in (WORKFLOW,INTEGRATION_WORKFLOW):
+            assert auth.github_read(endpoint(w),1024,monotonic()+20)==b'{}'
+            assert proc.call_args.args[0]==['gh','api','--hostname','github.com','--method','GET',endpoint(w)]
+        for suffix in ('runs/123','runs/123/jobs?filter=all&per_page=100','jobs/123/logs'):
+            assert auth.github_read(prefix+suffix,1024,monotonic()+20)==b'{}'
+        for bad in (endpoint('unreviewed.yml'),endpoint(WORKFLOW)+'&page=2',endpoint(WORKFLOW).replace('event=push','event=workflow_dispatch'),endpoint(WORKFLOW).replace(source,'0'*39),endpoint(WORKFLOW).replace(REPO,'other/repo')):
+            proc.reset_mock()
+            reject(lambda:auth.github_read(bad,1024,monotonic()+20))
+            proc.assert_not_called()
+        proc.reset_mock()
+        reject(lambda:auth.github_read(endpoint(WORKFLOW),1024,monotonic()-1))
+        proc.assert_not_called()
+        reject(lambda:auth.github_read(endpoint(WORKFLOW),1,monotonic()+20))
+    with patch.object(auth.subprocess,'run',side_effect=subprocess.CalledProcessError(1,['gh'])):
+        reject(lambda:auth.github_read(endpoint(WORKFLOW),1024,monotonic()+20))
+    # Exercise both real RunEvidence routes with bounded synthetic Actions metadata.
+    def review_fetch(*,wrong_branch=False,wrong_old_job=False,wrong_run_attempt=False,missing_marker=False):
+        specs={
+            ORIGINAL_REVIEW_RUN:(INTEGRATION_BASE,WORKFLOW,BRANCH,STEP,MARKERS,ORIGINAL_REVIEW_JOB+(1 if wrong_old_job else 0)),
+            222:(source,INTEGRATION_WORKFLOW,INTEGRATION_BRANCH,INTEGRATION_STEP,INTEGRATION_MARKERS,333)}
+        def fetch(path,cap,deadline):
+            assert monotonic()<deadline and path.startswith(prefix)
+            tail=path.removeprefix(prefix)
+            if tail==('workflows/'+WORKFLOW+'/runs?event=push&head_sha='+INTEGRATION_BASE+'&per_page=100'):
+                return json.dumps({'total_count':1,'workflow_runs':[{'id':ORIGINAL_REVIEW_RUN}]}).encode()
+            if tail==('workflows/'+INTEGRATION_WORKFLOW+'/runs?event=push&head_sha='+source+'&per_page=100'):
+                return json.dumps({'total_count':1,'workflow_runs':[{'id':222}]}).encode()
+            for rid,(sha,wf,branch,step,markers,jid) in specs.items():
+                if tail=='runs/'+str(rid):
+                    return json.dumps({'id':rid,'head_sha':sha,'path':DIR+wf,'head_branch':PRODUCTION if wrong_branch and rid==222 else branch,'event':'push','run_attempt':2 if wrong_run_attempt and rid==222 else 1,'status':'completed','conclusion':'success','repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}).encode()
+                if tail=='runs/'+str(rid)+'/jobs?filter=all&per_page=100':
+                    return json.dumps({'total_count':1,'jobs':[{'id':jid,'name':'review','run_id':rid,'head_sha':sha,'run_attempt':1,'status':'completed','conclusion':'success','steps':[{'name':step,'status':'completed','conclusion':'success','started_at':'2026-12-05T07:10:00Z','completed_at':'2026-12-05T07:10:10Z'}]}]}).encode()
+                if tail=='jobs/'+str(jid)+'/logs':
+                    selected=markers[:-1] if missing_marker and rid==222 else markers
+                    return '\n'.join('2026-12-05T07:10:0'+str(i+1)+'Z '+v for i,v in enumerate(selected)).encode()
+            raise AssertionError('unexpected authenticated review request: '+path)
+        return fetch
+    assert authenticate_successor(source,monotonic()+30,fetch=review_fetch())==222
+    for invalid in ({'wrong_branch':True},{'wrong_old_job':True},{'wrong_run_attempt':True},{'missing_marker':True}):
+        reject(lambda:authenticate_successor(source,monotonic()+30,fetch=review_fetch(**invalid)))
     print(MARKERS[0],flush=True)
+    print(INTEGRATION_MARKERS[1],flush=True)
 
 if __name__=='__main__':main()
