@@ -1,0 +1,15 @@
+# Retained archive probe: offline review only
+
+Baseline: 2066284e4c44e531f1388be5d602fa9a08592b75; preserved qualified candidate 7f98c490f47a374f39ed09a656b2533e759bc017; production a5e2ca6f8fa4b7d160af94109bf4554d63ca359c. No production changes. Prior successful workflow 47503218948/job 145621673688 and 8298-byte largest-object receipt SHA256 7909a97ffe6396d39daec14966ecb086532086b6e1ed08dcbfe2bf8e77cff12d remain intact. Preserve complete 1239-project and 2490-blob requirements, six consumed preparation attempts, USD30 monthly ceiling, USD0 out-of-pocket, USD25+USD2 reserves, storage below 150 GiB, workspace egress below 1 GiB, existing checkpoint reservations and live SDK lock.
+
+User dashboard evidence: retained Volume 146.0 GiB; build-tools worktree lists only .git, shared object store lists an 82.5 KiB promisor pack and 5.7 KiB index, no visible loose objects or alternates file. Retained archive sizes independently corroborated by historical job 144733315094. Pack 003 declared project inventory excluded build-tools (job 144771576875). Snapshot original HEAD verification and external/zlib sample do not prove full blob availability.
+
+## Local qualification
+Executed python3 -B tools/test_modal_retained_archive_probe.py (16 unittest methods passed, Python 3.13, real local zstd command). No hosted runner or provider requests. Exact locally tested Git blob identities:
+- tools/modal_retained_archive_probe.py: 419798c46e71bc5486c97ad4f7301cf36a40c1a3; SHA256 df24d51a30ce6c1e9884d94173029c0b0368d2aa940eb2f833f64adcaa93bacb.
+- tools/test_modal_retained_archive_probe.py: 06fefad8743b79dbd3f1285e989c35672261e3e5; SHA256 26bc9457d21ccadd94f5844e9db285ea3d5bbdc24152a9decfb61e874dc50892.
+
+Fixture cases: exact alias/symlink blob, decoded and entry limits, deadline, wrong blob, duplicate path, target hardlink rejection, traversal, wrong symlink, truncated tar, trailing data, unsupported extension, incomplete pinned map, actual zstd and corrupt frame, compact receipt union and mutation rejection, invalid archive seal receipt.
+
+## Unqualified
+No actual donor archive, real read-only bind mount fixture, actual snapshot, or provider accounting was tested. Archive layout not independently verified; strict tar subset may reject actual producer format. Snapshot helper only verifies regular checkout files, not all Git packs. The current two-pass compressed scan may read 1156338326 bytes plus EOF probes, exceeding the full 1 GiB egress ceiling if internal reads are charged. This is not a wire-byte guarantee; the existing 32 MiB inspection reserve cannot admit these reads without separately qualified accounting. External process deadline and isolation are mandatory; the 300-second single inspection Sandbox envelope and 256 KiB receipt ceiling are proposals, not permission. No new owner record, provider operations, retries, archive downloads, allocations, spending, workflows or promotion. Do not execute against Modal. Next: source-only single-pass sealing/decompression and aggregate read/receipt tests; qualify descriptor boundary and actual provider transport/accounting separately before seeking any authority.
