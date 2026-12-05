@@ -17,6 +17,7 @@ from modal_compact_layer import format_for_generation
 from modal_checkpoint_transport import PINS
 from modal_isolated_prepare import KERNEL_SHA
 from modal_dependency_ingress import encode
+from test_modal_compact_credit_budget import proof, RATE, GROSS, RATES, summary
 
 def reject(fn):
     try:fn()
@@ -27,12 +28,12 @@ def main():
     root=Path(__file__).resolve().parent.parent
     now=datetime.now(timezone.utc);admitted=now-timedelta(minutes=20)
     observed=now-timedelta(minutes=1);finished=now-timedelta(minutes=2)
-    rate=Decimal('1.33603200');initial=Decimal('1.95932453')
+    rate=RATE;initial=GROSS
     plan=a.CompactCapacity(224*a.MIB,146*a.GIB,0,0,0)
     dashboard={'workspace':'seanemcee','observed_utc':admitted.isoformat(),
         'storage_upper_bytes':plan.storage_used,'egress_upper_bytes':0,
         'storage_allowance_bytes':1024*a.GIB,'egress_allowance_bytes':1024*a.GIB,
-        'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
+        'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
     with tempfile.TemporaryDirectory(prefix='andarium-accept-local-') as td:
         temp=Path(td);repo=temp/'repo'
         subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(root),str(repo)],check=True,timeout=20)
@@ -43,18 +44,21 @@ def main():
             git(repo,'commit','--quiet','-m','Local only fixture; no push')
             return git(repo,'rev-parse','HEAD').decode().strip()
         approval={'schema':1,'reviewed_source':reviewed,'generation':a.GEN,'volume_id':a.REVIEWED_VOLUME_ID,
-            'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0,
+            'authorized_vm_count':1,'max_seconds':1200,'max_credit_usd':2,'out_of_pocket_limit_usd':0,
             'capacity':vars(plan),'dashboard':dashboard}
         source=commit(a.APPROVAL,approval)
         manifest=b'local manifest seal fixture';seal=hashlib.sha256(manifest).hexdigest()
         ident=PINS|{'phase':'source-prepared','prepared_source_sha256':'a'*64,'kernel_sha256':KERNEL_SHA,'toolchain_sha256':'b'*64}
-        attempt=attempt_receipt(source,a.GEN,8*a.GIB,plan,1500,rate)
+        window=make_window(dashboard,admitted,admitted+timedelta(seconds=1500))
+        credit=proof(window)
+        attempt=attempt_receipt(source,a.GEN,8*a.GIB,plan,1500,rate,credit_budget=credit)
         result=encode({'generation':a.GEN,'identity':ident,'manifest_sha256':seal,'verified_bytes':8*a.GIB,
             'source_restore_verified':False,'format':format_for_generation(a.GEN),'encoded_cap':plan.encoded_cap,'encoded_bytes':123456})
         pins={'source':source,'generation':a.GEN,'attempt_sha256':hashlib.sha256(attempt).hexdigest(),'result_sha256':hashlib.sha256(result).hexdigest()}
         evidence={k:v for k,v in pins.items() if k!='generation'}|{'attempt':attempt,'result':result}
         scope={'source':source,'generation':a.GEN,'volume_id':a.REVIEWED_VOLUME_ID,'writer_id':'sb-fixture','capacity':vars(plan),
-            'window':make_window(dashboard,admitted,admitted+timedelta(seconds=1500)),
+            'window':window,'credit_budget':credit,'provider_timeout_seconds':1200,
+            'writer_started_utc':admitted.isoformat(),'writer_expires_utc':(admitted+timedelta(seconds=1200)).isoformat(),
             'initial_meter_usd':str(initial),'compute_reserve_usd':str(rate),'completed_utc':finished.isoformat()}
         final={'schema':1,'preparation_run_id':101,'pins':pins,'volume_id':a.REVIEWED_VOLUME_ID,'egress_metric':a.EGRESS_METRIC,
             'dashboard':dashboard|{'observed_utc':observed.isoformat(),'storage_upper_bytes':146*a.GIB+128*a.MIB},
@@ -65,7 +69,7 @@ def main():
         env=os.environ.copy()|{'GITHUB_SHA':sha,'GITHUB_EVENT_PATH':str(event)}
         volume=NS(object_id=a.REVIEWED_VOLUME_ID,hydrate=Mock())
         sb=NS(object_id='sb-fixture',poll=Mock(return_value=137))
-        workspace=NS(name='seanemcee',hydrate=Mock(),billing=NS(rates=Mock(return_value={})))
+        workspace=NS(name='seanemcee',hydrate=Mock(),billing=NS(rates=Mock(return_value=RATES),summary=Mock(return_value=summary())))
         modal=NS(Workspace=NS(from_context=Mock(return_value=workspace)),
             Volume=NS(from_name=Mock(return_value=volume),objects=NS(list=Mock(return_value=[NS(name=qualify.VOLUME)]))),
             Environment=NS(objects=NS(list=Mock(return_value=[NS(name='main')]))),
@@ -80,15 +84,14 @@ def main():
             stack.enter_context(patch('importlib.metadata.version',return_value='1.6.4'))
             stack.enter_context(patch.object(qualify,'inspect_provider'))
             stack.enter_context(patch.object(original,'verify_idle'))
-            stack.enter_context(patch.object(provider,'compute_reserve',return_value=rate))
-            spending=stack.enter_context(patch.object(provider,'check_compact_reservation'))
+            spending=stack.enter_context(patch.object(a,'recheck_credit',wraps=a.recheck_credit))
             failed=stack.enter_context(patch.object(provider,'verify_five_failed_attempts'))
             prep=stack.enter_context(patch.object(a,'preparation',return_value=(evidence,scope,plan,finished)))
             reader=stack.enter_context(patch.object(retained,'read_bounded',side_effect=read))
             emit=stack.enter_context(patch('builtins.print'))
             a.inspect_acceptance(repo,env)
             assert [c.args[1:] for c in reader.call_args_list]==[(resultkey,8192),(manifestkey,65536)]
-            spending.assert_called_once_with(workspace,initial,rate)
+            spending.assert_called_once_with(credit,workspace.billing.summary.return_value,RATES,window['sha256'])
             assert failed.call_count==1
             assert prep.call_args.args[:5]==(101,source,ident,seal,8*a.GIB)
             got=json.loads(emit.call_args.args[0].split('=',1)[1])

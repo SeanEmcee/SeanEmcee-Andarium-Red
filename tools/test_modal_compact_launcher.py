@@ -14,6 +14,7 @@ from contextlib import ExitStack
 import modal_compact_launcher as l
 from modal_compact_completion import make_window
 from modal_compact_topology import CompactCapacity,GIB
+from test_modal_compact_credit_budget import proof, RATE as CREDIT_RATE
 
 def reject(fn):
     try:fn()
@@ -24,7 +25,7 @@ def dashboard():
     return {'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
             'storage_upper_bytes':146*GIB,'egress_upper_bytes':0,
             'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-            'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
+            'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
 
 def routes():
     root=Path(__file__).resolve().parent.parent
@@ -41,7 +42,7 @@ def routes():
         approval=repo/l.APPROVAL
         plan=CompactCapacity(224*1024**2,146*GIB,0,0,0)
         doc={'schema':1,'reviewed_source':parent,'generation':l.GEN,'volume_id':l.REVIEWED_VOLUME_ID,
-             'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0,
+             'authorized_vm_count':1,'max_seconds':1200,'max_credit_usd':2,'out_of_pocket_limit_usd':0,
              'capacity':vars(plan),'dashboard':dashboard()}
         approval.write_text(json.dumps(doc))
         l.git(repo,'add','--',l.APPROVAL)
@@ -97,7 +98,8 @@ def fixture(mode):
     tx.evidence=make_window(dash,now,now+timedelta(seconds=1600))
     tx.duration=1600;tx.deadline=monotonic()+1590
     tx.initial=Decimal('1.95932453')
-    tx.estimate=Decimal('1.33603200')
+    tx.estimate=CREDIT_RATE
+    tx.credit_budget=proof(tx.evidence)
     rates={'cpu_hour_cost_sandbox':Decimal('0.141912'),'mem_gib_hour_cost_sandbox':Decimal('0.024012'),
            'egress_gib_cost':Decimal('0.04'),'volume_storage_gib_month_cost':Decimal('0.09')}
     tx.workspace=NS(name='seanemcee',hydrate=Mock(),billing=NS(rates=Mock(return_value=rates)))
@@ -116,7 +118,7 @@ def fixture(mode):
         assert kwargs=={'app':tx.app,'image':image,'name':l.NAME,'cpu':(8,8),'memory':(65536,65536),
                         'runtime':'vm','timeout':kwargs['timeout'],'block_network':True,
                         'volumes':{l.VOLUME_MOUNT:tx.volume},'secrets':[]}
-        assert 1020<=kwargs['timeout']<tx.duration-l.PHASES.independent_seconds
+        assert 1020<=kwargs['timeout']<=1200 and kwargs['timeout']<tx.duration-l.PHASES.independent_seconds
         if mode=='create':raise ValueError('ambiguous provider create failure')
         if mode=='unknown':sb.object_id=None
         active.append(sb)

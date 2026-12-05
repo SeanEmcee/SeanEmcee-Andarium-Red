@@ -212,6 +212,7 @@ def complete(*,source,generation,ident,seal,logical,encoded_count,plan,evidence,
         raise ValueError('invalid compact completion identity')
     root=control(generation)
     if generation==SIXTH_GEN:
+        check_sixth_dashboard(evidence['dashboard'])
         validate_credit_proof(credit_budget,evidence['sha256'])
     attempt=attempt_receipt(source,generation,logical,plan,duration,estimate,credit_budget=credit_budget)
     result=encode({'generation':generation,'identity':ident,'manifest_sha256':seal,

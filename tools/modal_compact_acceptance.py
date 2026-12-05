@@ -32,7 +32,7 @@ COMPACT_CAP=224*MIB
 PINS_KEYS={'source','generation','attempt_sha256','result_sha256'}
 SCOPE_KEYS={'source','generation','volume_id','writer_id','capacity','window',
             'initial_meter_usd','compute_reserve_usd','completed_utc','credit_budget',
-            'provider_timeout_seconds','writer_expires_utc'}
+            'provider_timeout_seconds','writer_started_utc','writer_expires_utc'}
 
 
 def exact_sha(s):
@@ -139,11 +139,13 @@ def preparation(run_id,source,ident,seal,size,read,deadline,*,fetch=github_read)
     initial=number(scope['initial_meter_usd']);reserve=number(scope['compute_reserve_usd'])
     proof=scope['credit_budget']
     seconds=scope['provider_timeout_seconds'];writer_expires=utc(scope['writer_expires_utc'])
+    writer_started=utc(scope['writer_started_utc'])
     if (validate_credit_proof(proof,scope['window']['sha256'])!=reserve or
         number(proof['initial']['gross'])!=initial or type(seconds) is not int or
         not MIN_PROVIDER_SECONDS<=seconds<=MAX_PROVIDER_SECONDS or
         writer_expires>expires-timedelta(seconds=180) or
-        writer_expires<=utc(scope['window']['admitted_utc']) or times[0]>=writer_expires):
+        not utc(scope['window']['admitted_utc'])<=writer_started<=times[0]<writer_expires or
+        (writer_expires-writer_started).total_seconds()!=seconds):
         raise ValueError('invalid admitted credit or provider clock')
     evidence={'source':source,'attempt_sha256':pins['attempt_sha256'],'result_sha256':pins['result_sha256']}
     for key,cap in (('attempt',4096),('result',8192)):
@@ -152,7 +154,8 @@ def preparation(run_id,source,ident,seal,size,read,deadline,*,fetch=github_read)
         remaining(deadline)
     verify_recovery_receipts(GEN,ident,seal,size,evidence,compact_cap=plan.encoded_cap)
     attempt=json.loads(evidence['attempt'])
-    if number(attempt['compute_ceiling_usd'])!=reserve or attempt.get('credit_budget')!=proof:
+    if (number(attempt['compute_ceiling_usd'])!=reserve or attempt.get('credit_budget')!=proof or
+        attempt['timeout']!=(expires-utc(scope['window']['admitted_utc'])).total_seconds()):
         raise ValueError('attempt reserve differs from scope')
     run.meta()
     return evidence,scope,plan,times[-1]

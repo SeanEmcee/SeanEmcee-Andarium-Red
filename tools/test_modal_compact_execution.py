@@ -21,11 +21,12 @@ from modal_compact_runtime import PhaseBudget
 from modal_compact_topology import CompactCapacity,GIB
 from modal_checkpoint_transport import PINS
 from modal_dependency_ingress import encode
+from test_modal_compact_credit_budget import proof, RATE as CREDIT_RATE
 
 SOURCE='d'*40
 PLAN=CompactCapacity(8*1024**2,146*GIB,0,0,0)
-RATE=Decimal('1.33603200')
-BUDGET=PhaseBudget(90,20,90)
+RATE=CREDIT_RATE
+BUDGET=e.REVIEWED_PHASES
 IDENT=PINS|{'phase':'source-prepared','prepared_source_sha256':'a'*64,
     'kernel_sha256':e.KERNEL_SHA,'toolchain_sha256':'b'*64}
 ROOT=Path(__file__).resolve().parent
@@ -70,34 +71,45 @@ def command_protocol():
     expected=e.seals(files)
     assert e.GEN==provider.GEN
     now=datetime.now(timezone.utc)
-    evidence=make_window(dashboard()|{'observed_utc':now.isoformat()},now,now+timedelta(seconds=1200))
-    raw=e.request(SOURCE,PLAN,evidence,1200,RATE,BUDGET,1000,files)
+    evidence=make_window(dashboard()|{'observed_utc':now.isoformat()},now,now+timedelta(seconds=1600))
+    credit=proof(evidence);writer_end=(now+timedelta(seconds=1200)).isoformat()
+    def request(window=evidence,seconds=1100,end=writer_end,phases=BUDGET):
+        return e.request(SOURCE,PLAN,window,1600,RATE,phases,seconds,files,
+                         credit_budget=proof(window),writer_expires_utc=end)
+    raw=request()
     digest=hashlib.sha256(raw).hexdigest()
     with tempfile.TemporaryDirectory() as td:
         root=Path(td).resolve();tools=root/'tools';tools.mkdir();vol=root/'volume';vol.mkdir()
         for name,data in files.items():(tools/name).write_bytes(data)
         attempt=vol/control(e.GEN)/'attempt.json'
         attempt.parent.mkdir(parents=True)
-        attempt.write_bytes(attempt_receipt(SOURCE,e.GEN,8*GIB,PLAN,1200,RATE))
+        attempt.write_bytes(attempt_receipt(SOURCE,e.GEN,8*GIB,PLAN,1600,RATE,credit_budget=credit))
         plan,budget,deadline,doc=e.checked_request(raw,digest,tools,vol)
         assert plan==PLAN and budget==BUDGET and doc['sources']==expected
-        assert 0<deadline-monotonic()<=1000
+        assert 0<deadline-monotonic()<=1100
         # Admission was fresh, but 15 minutes have elapsed in transit/runtime.
         # A relative 1000-second guest request must not renew the original
         # absolute expiry; a viable shorter phase window remains.
         delayed_now=datetime.now(timezone.utc)
-        observed=delayed_now-timedelta(minutes=15,seconds=10)
+        observed=delayed_now-timedelta(minutes=11)
         delayed=make_window(dashboard()|{'observed_utc':observed.isoformat()},
                             observed,observed+timedelta(minutes=30))
-        late=e.request(SOURCE,PLAN,delayed,1200,RATE,BUDGET,1000,files)
+        delayed_writer=(delayed_now+timedelta(seconds=840)).isoformat()
+        late=request(delayed,1200,delayed_writer)
+        attempt.write_bytes(attempt_receipt(SOURCE,e.GEN,8*GIB,PLAN,1600,RATE,credit_budget=proof(delayed)))
         _,_,late_end,_=e.checked_request(late,hashlib.sha256(late).hexdigest(),tools,vol)
-        assert 780<late_end-monotonic()<=890
+        assert 990<late_end-monotonic()<=1020
         expired=make_window(dashboard()|{'observed_utc':(delayed_now-timedelta(minutes=31)).isoformat()},
                             delayed_now-timedelta(minutes=31),delayed_now-timedelta(minutes=1))
-        stale=e.request(SOURCE,PLAN,expired,1200,RATE,BUDGET,1000,files)
+        stale=request(expired,1100,writer_end)
         reject(lambda:e.checked_request(stale,hashlib.sha256(stale).hexdigest(),tools,vol))
+        attempt.write_bytes(attempt_receipt(SOURCE,e.GEN,8*GIB,PLAN,1600,RATE,credit_budget=credit))
         reject(lambda:e.checked_request(raw,'0'*64,tools,vol))
-        reject(lambda:e.request(SOURCE,PLAN,evidence,1200,RATE,BUDGET,600,files))
+        reject(lambda:request(seconds=600))
+        reject(lambda:request(phases=PhaseBudget(90,20,90)))
+        # Add a substantial extension, avoiding scheduling jitter at a one-second boundary.
+        too_long=request(end=(now+timedelta(seconds=1300)).isoformat())
+        reject(lambda:e.checked_request(too_long,hashlib.sha256(too_long).hexdigest(),tools,vol))
         entry=tools/e.ENTRY
         entry.write_bytes(files[e.ENTRY]+b'\n')
         reject(lambda:e.checked_request(raw,digest,tools,vol))
@@ -123,16 +135,19 @@ def command_protocol():
             return hashlib.sha256(copied[args[1]]).hexdigest()+'  '+args[1]+'\n'
         assert args[:3]==['python3','-B',str(e.TOOLS/e.ENTRY)]
         doc=json.loads(args[3]);assert hashlib.sha256(args[3].encode()).hexdigest()==args[4]
-        assert 0<doc['seconds']<=1200
+        assert 0<doc['seconds']<=1280
         return 'COMPACT_LOCAL_RESULT='+encode(result|{'request_sha256':args[4]}).decode().strip()
     sb=NS(filesystem=NS(copy_from_local=copy))
-    end=monotonic()+1100
+    end=monotonic()+1300
+    writer_deadline=monotonic()+1100
+    writer_expiry=(datetime.now(timezone.utc)+timedelta(seconds=1100)).isoformat()
     with patch.object(original,'text_exec',side_effect=text_exec):
         out=e.stage_and_execute(sb,files,source=SOURCE,plan=PLAN,evidence=evidence,
-            duration=1200,estimate=RATE,budget=BUDGET,deadline=end)
+            duration=1600,estimate=RATE,budget=BUDGET,deadline=end,writer_deadline=writer_deadline,
+            writer_expires_utc=writer_expiry,credit_budget=credit)
     assert out['encoded_bytes']==123
     assert len(copied)==len(e.NAMES) and len(commands)==len(e.NAMES)+1
-    assert commands[-1][1]==end-BUDGET.independent_seconds and commands[-1][2]==e.OUTPUT_CAP
+    assert commands[-1][1]==min(writer_deadline,end-BUDGET.independent_seconds) and commands[-1][2]==e.OUTPUT_CAP
     # Actual provider entry remains locked; no bound writer required.
     reject(lambda:provider.execute_bound(None,BUDGET))
     print('EXACT_COMPACT_GUEST_SOURCE_REQUEST_RESULT_AND_DEADLINE_PASS; RUNTIME_LOCK_PRESERVED',flush=True)

@@ -13,6 +13,7 @@ from modal_compact_layer import format_for_generation
 from modal_checkpoint_transport import PINS
 from modal_isolated_prepare import KERNEL_SHA
 from modal_dependency_ingress import encode
+from test_modal_compact_credit_budget import proof, RATE as CREDIT_RATE, GROSS
 
 SOURCE='d'*40
 ACCEPT='e'*40
@@ -23,7 +24,8 @@ T=datetime(2026,12,4,21,40,tzinfo=timezone.utc)
 PLAN=a.CompactCapacity(CAP,146*a.GIB,0,0,0)
 IDENT=PINS|{'phase':'source-prepared','prepared_source_sha256':'a'*64,
     'kernel_sha256':KERNEL_SHA,'toolchain_sha256':'b'*64}
-RATE=Decimal('1.33603200')
+RATE=CREDIT_RATE
+LEGACY_RATE=Decimal('1.33603200')
 
 def reject(fn):
     try:fn()
@@ -33,7 +35,7 @@ def reject(fn):
 def dash(at,storage=146*a.GIB,egress=0):
     return {'workspace':'seanemcee','observed_utc':at.isoformat(),'storage_upper_bytes':storage,
         'egress_upper_bytes':egress,'storage_allowance_bytes':1024*a.GIB,'egress_allowance_bytes':1024*a.GIB,
-        'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
+        'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
 
 def stamp(t):return t.isoformat().replace('+00:00','Z')
 def row(t,name,value=None):
@@ -50,14 +52,18 @@ def job(r,s,j,name,steps):
     return {'id':j,'run_id':r,'head_sha':s,'run_attempt':1,'name':name,'status':'completed','conclusion':'success','steps':steps}
 
 def main():
-    attempt=attempt_receipt(SOURCE,a.GEN,SIZE,PLAN,1500,RATE)
+    window=make_window(dash(T),T+timedelta(seconds=5),T+timedelta(seconds=1505))
+    credit=proof(window)
+    attempt=attempt_receipt(SOURCE,a.GEN,SIZE,PLAN,1500,RATE,credit_budget=credit)
     result=encode({'generation':a.GEN,'identity':IDENT,'manifest_sha256':SEAL,'verified_bytes':SIZE,
         'source_restore_verified':False,'format':format_for_generation(a.GEN),'encoded_cap':CAP,'encoded_bytes':123456})
     pins={'source':SOURCE,'generation':a.GEN,'attempt_sha256':hashlib.sha256(attempt).hexdigest(),
         'result_sha256':hashlib.sha256(result).hexdigest()}
     scope={'source':SOURCE,'generation':a.GEN,'volume_id':a.REVIEWED_VOLUME_ID,'writer_id':'sb-fixture',
-        'capacity':vars(PLAN),'window':make_window(dash(T),T+timedelta(seconds=5),T+timedelta(seconds=1505)),
-        'initial_meter_usd':'1.95932453','compute_reserve_usd':str(RATE),'completed_utc':(T+timedelta(seconds=900)).isoformat()}
+        'capacity':vars(PLAN),'window':window,'credit_budget':credit,
+        'provider_timeout_seconds':1200,'writer_started_utc':(T+timedelta(seconds=10)).isoformat(),
+        'writer_expires_utc':(T+timedelta(seconds=1210)).isoformat(),
+        'initial_meter_usd':str(GROSS),'compute_reserve_usd':str(RATE),'completed_utc':(T+timedelta(seconds=900)).isoformat()}
     finished=T+timedelta(seconds=903)
     observed=T+timedelta(seconds=920)
     final={'schema':1,'preparation_run_id':101,'pins':pins,'volume_id':a.REVIEWED_VOLUME_ID,
@@ -73,8 +79,8 @@ def main():
         {'dashboard':dash(observed,146*a.GIB,a.GIB)},
         {'dashboard':dash(observed,145*a.GIB,0)},
         {'dashboard':dash(observed)|{'out_of_pocket_limit_usd':1}},
-        {'dashboard':dash(observed)|{'included_compute_usd':30}},
-        {'dashboard':dash(observed)|{'included_compute_usd':30,'monthly_limit_usd':30}}):
+        {'dashboard':dash(observed)|{'included_compute_usd':29}},
+        {'dashboard':dash(observed)|{'included_compute_usd':42.5,'monthly_limit_usd':42.5}}):
         reject(lambda change=change:a.acceptance_pins(101,ACCEPT,ev,scope,PLAN,finished,final|change,now))
     reject(lambda:a.acceptance_pins(101,ACCEPT,ev,scope,PLAN,finished,final,observed+timedelta(minutes=16)))
     reject(lambda:a.acceptance_pins(101,ACCEPT,ev,scope,PLAN,finished,final,observed-timedelta(seconds=1)))
@@ -100,13 +106,17 @@ def main():
         opts={'acceptance_run':102,'acceptance_source':ACCEPT,'compact_cap':CAP}|kwargs
         return auth.authenticate(101,SOURCE,a.GEN,IDENT,SEAL,SIZE,read,monotonic()+30,fetch=fetch,**opts)
     assert invoke()==ev
+    for bad_scope in (scope|{'provider_timeout_seconds':1201},scope|{'writer_expires_utc':(T+timedelta(seconds=1211)).isoformat()},
+                      scope|{'credit_budget':credit|{'prior_reserve_usd':'24'}}):
+        bad_log=prep_log.replace(encode(scope).strip(),encode(bad_scope).strip())
+        reject(lambda:invoke({'jobs/202/logs':bad_log}))
     # Even correctly sealed fixture bytes for a consumed generation cannot
     # pass the lower-level recovery boundary. Preserve successful fourth
     # generation above and assert exact rejection before a read or mount.
     from modal_compact_completion import FAILED_COMPACT_GENERATIONS
     from modal_isolated_prepare import verify_recovery_receipts
     for generation in FAILED_COMPACT_GENERATIONS:
-        old_attempt=attempt_receipt(SOURCE,generation,SIZE,PLAN,1500,RATE)
+        old_attempt=attempt_receipt(SOURCE,generation,SIZE,PLAN,1500,LEGACY_RATE)
         old_result=encode(json.loads(result)|{'generation':generation})
         old_ev={'source':SOURCE,'attempt_sha256':hashlib.sha256(old_attempt).hexdigest(),
                 'result_sha256':hashlib.sha256(old_result).hexdigest(),

@@ -18,6 +18,8 @@ PRIOR=D('25')
 ATTEMPT=D('2')
 MAX_PROVIDER_SECONDS=1200
 MIN_PROVIDER_SECONDS=1020
+PUBLISH_SECONDS=180
+COMMIT_SECONDS=60
 INDEPENDENT_SECONDS=180
 CREATE_MARGIN=30
 MIN_CONTROLLER_SECONDS=MIN_PROVIDER_SECONDS+INDEPENDENT_SECONDS+CREATE_MARGIN
@@ -111,7 +113,8 @@ def enforce(initial,current,reserve,*,prospective):
     start=number(initial['compute_upper']);meter=number(current['compute_upper'])
     gross=number(current['gross'])
     uncertainty=max(number(initial['uncertainty']),number(current['uncertainty']))
-    if number(current['gross'])<number(initial['gross']) or meter<start:
+    if (number(current['gross'])<number(initial['gross']) or meter<start or
+        number(current['resources']['Deployed Apps'])<number(initial['resources']['Deployed Apps'])):
         raise ValueError('meter decreased during authorization')
     if meter-start+reserve>ATTEMPT:
         raise ValueError('attempt compute delta plus reserve exceeds USD2')

@@ -1,0 +1,42 @@
+name: Andarium Red - isolated production credit integration review
+on:
+  push:
+    branches: [review/modal-free-credit-feasibility-20261204]
+    paths: ['.github/workflows/andarium-credit-integration-review.yml','tools/modal_compact_credit_budget.py','tools/test_modal_compact_credit_budget.py','tools/modal_compact_provider.py','tools/modal_compact_completion.py','tools/modal_compact_launcher.py','tools/modal_compact_execution.py','tools/modal_compact_acceptance.py','tools/modal_isolated_prepare.py','tools/test_modal_compact_*.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-credit-source-review
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/review/modal-free-credit-feasibility-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Protect historical records and keep actual production gate locked
+        run: |
+          set -euo pipefail
+          git diff --exit-code a715fbc93a111a9d6cc29b9cc024d74e74990399 HEAD -- docs scripts tests integrate_andarium.py tools/modal_compact_conditional_admission.py .github/workflows/andarium-compact-preparation-once.yml .github/workflows/andarium-compact-acceptance.yml
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          python3 -m py_compile tools/modal_compact_credit_budget.py tools/modal_compact_provider.py tools/modal_compact_completion.py tools/modal_compact_launcher.py tools/modal_compact_execution.py tools/modal_compact_acceptance.py tools/modal_isolated_prepare.py tools/test_modal_compact_credit_budget.py
+          PYTHONPATH=tools python3 -B -c 'import modal_compact_conditional_admission as a; from pathlib import Path; import subprocess; s=subprocess.check_output(["git","rev-parse","HEAD"]).decode().strip(); exec("try: a.candidate(Path.cwd(),s)\nexcept ValueError: print(\"ISOLATED_CANDIDATE_PRODUCTION_ANCESTRY_LOCK_PASS\")\nelse: raise AssertionError(\"unreviewed candidate admitted\")")'
+      - name: Execute exact free-credit and provider adapter regressions with no network
+        run: |
+          set -euo pipefail
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_credit_budget.py
+          timeout 100s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/test_modal_compact_provider.py"
+      - name: Exercise guest receipt, launcher phase and independent acceptance
+        run: |
+          set -euo pipefail
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_execution as t; t.command_protocol()'
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_launcher as t; [t.fixture(m) for m in ("success","short","concurrent","claim","drift","create","unknown","bind","execute","pins","billing")]; print("COMPACT_LOCAL_SINGLE_CREATE_AND_DEADLINE_FAILURE_GATES_PASS")'
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_acceptance.py
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env GITHUB_ACTIONS=true GITHUB_REPOSITORY=SeanEmcee/SeanEmcee-Andarium-Red GITHUB_REF=refs/heads/build/modal-android17-readiness GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 GITHUB_SHA="$GITHUB_SHA" python3 -B tools/test_modal_compact_acceptance_adapter.py
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_completion.py

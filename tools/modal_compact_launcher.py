@@ -17,7 +17,8 @@ from modal_compact_provider import (APPROVAL, GEN, REVIEWED_VOLUME_ID,
     CompactTransaction, reviewed_approval, require_runtime_qualification,
     execute_bound, check_compact_reservation, compute_reserve, verify_consumed_source)
 from modal_compact_completion import admit
-from modal_compact_credit_budget import provider_seconds, MAX_PROVIDER_SECONDS, compute_reserve as credit_compute_reserve
+from modal_compact_credit_budget import (provider_seconds, MAX_PROVIDER_SECONDS,
+    PUBLISH_SECONDS, COMMIT_SECONDS, INDEPENDENT_SECONDS, compute_reserve as credit_compute_reserve)
 from modal_compact_execution import source_bundle
 from modal_compact_runtime import PhaseBudget, VOLUME_MOUNT, single_volume_mount
 from modal_changed_layer import remaining
@@ -36,7 +37,7 @@ HISTORICAL=('docs/modal-writable-retry-authorization.json',
             'docs/modal-writable-corrected-authorization.json',
             'docs/modal-preparation-owner-evidence.json')
 NAME='andarium-compact-preparation-20261204-sixth-once'
-PHASES=PhaseBudget(publish_seconds=180,commit_seconds=60,independent_seconds=180)
+PHASES=PhaseBudget(publish_seconds=PUBLISH_SECONDS,commit_seconds=COMMIT_SECONDS,independent_seconds=INDEPENDENT_SECONDS)
 PRECHECK_SECONDS=240
 MIN_PRODUCER_SECONDS=600
 CREATE_MARGIN=30
@@ -200,7 +201,9 @@ def launch(tx,root,env,*,fetch=github_json):
         tx.verify_activation(fresh=True)
         seconds=validate_time(tx)
         tx.writer_deadline=monotonic()+seconds
-        tx.writer_expires_utc=(datetime.now(timezone.utc)+timedelta(seconds=seconds)).isoformat()
+        writer_started=datetime.now(timezone.utc)
+        tx.writer_started_utc=writer_started.isoformat()
+        tx.writer_expires_utc=(writer_started+timedelta(seconds=seconds)).isoformat()
         tx.provider_timeout_seconds=seconds
         # Only one create call. No new app/image/Volume, external network,
         # forwarded secrets, repeated upload, fallback or retry.
@@ -255,7 +258,7 @@ def launch(tx,root,env,*,fetch=github_json):
            'writer_id':sid,'capacity':vars(tx.plan),'window':tx.evidence,
            'initial_meter_usd':str(tx.initial),'compute_reserve_usd':str(tx.estimate),
            'credit_budget':tx.credit_budget,'provider_timeout_seconds':tx.provider_timeout_seconds,
-           'writer_expires_utc':tx.writer_expires_utc,
+           'writer_started_utc':tx.writer_started_utc,'writer_expires_utc':tx.writer_expires_utc,
            'completed_utc':datetime.now(timezone.utc).isoformat()}
     print('COMPACT_PREPARATION_SCOPE='+encode(scope).decode().strip(),flush=True)
     print('COMPACT_PREPARATION_FORENSIC_PINS='+encode(pins).decode().strip(),flush=True)

@@ -19,6 +19,7 @@ from modal_compact_topology import CompactCapacity,qualify_views
 from modal_checkpoint_transport import prefix
 from modal_changed_layer import mounted,GIB
 from modal_dependency_ingress import encode
+from test_modal_compact_credit_budget import proof, RATE as CREDIT_RATE
 
 GEN=provider.GEN
 PLAN=CompactCapacity(8*1024**2,146*GIB,0,0,0)
@@ -46,9 +47,9 @@ def approval():
         dashboard={'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
                    'storage_upper_bytes':PLAN.storage_used,'egress_upper_bytes':PLAN.egress_used,
                    'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-                   'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
+                   'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
         doc={'schema':1,'reviewed_source':parent,'generation':GEN,'volume_id':'vo-fixture',
-             'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0,
+             'authorized_vm_count':1,'max_seconds':1200,'max_credit_usd':2,'out_of_pocket_limit_usd':0,
              'capacity':vars(PLAN),'dashboard':dashboard}
         def commit(value,extra=False):
             git('reset','--hard',parent)
@@ -61,13 +62,13 @@ def approval():
         good=commit(doc)
         assert provider.reviewed_approval(root,good)==(doc,PLAN,good['GITHUB_SHA'])
         reject(lambda:provider.reviewed_approval(root,good|{'GITHUB_RUN_ATTEMPT':'2'}))
-        for changes in ({'generation':'layer-raw'},{'authorized_vm_count':2},{'max_credit_usd':4},
+        for changes in ({'generation':'layer-raw'},{'authorized_vm_count':2},{'max_credit_usd':3},{'max_seconds':1201},
                         {'out_of_pocket_limit_usd':1},{'capacity':vars(PLAN)|{'egress_used':GIB}}):
             e=commit(doc|changes);reject(lambda:provider.reviewed_approval(root,e))
         # A higher spending limit alone never establishes eligible credits.
-        for invalid in ({},dashboard|{'included_compute_usd':30},
-                        dashboard|{'included_compute_usd':42.49},
-                        dashboard|{'monthly_limit_usd':30,'included_compute_usd':30},
+        for invalid in ({},dashboard|{'included_compute_usd':29},
+                        dashboard|{'included_compute_usd':29.99},
+                        dashboard|{'monthly_limit_usd':42.5,'included_compute_usd':42.5},
                         dashboard|{'out_of_pocket_limit_usd':1},
                         {k:v for k,v in dashboard.items() if k!='included_compute_usd'}):
             e=commit(doc|{'dashboard':invalid});reject(lambda:provider.reviewed_approval(root,e))
@@ -108,15 +109,16 @@ def adapter():
     reject(tx.claim)
     # Exercise the future state transitions ONLY under a fixture override of
     # the runtime lock. No live SDK calls or actual provider mutation.
-    tx.state='reviewed';tx.plan=PLAN;tx.source='d'*40;tx.duration=1200;tx.estimate=RATE
+    tx.state='reviewed';tx.plan=PLAN;tx.source='d'*40;tx.duration=1600;tx.estimate=CREDIT_RATE
     tx.deadline=monotonic()+120;tx.volume=vol;tx.volume_id=vol.object_id
     from datetime import timedelta
     from modal_compact_completion import make_window
     now=datetime.now(timezone.utc)
     dash={'workspace':'seanemcee','observed_utc':now.isoformat(),'storage_upper_bytes':PLAN.storage_used,
           'egress_upper_bytes':PLAN.egress_used,'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-          'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
-    tx.evidence=make_window(dash,now,now+timedelta(seconds=180))
+          'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+    tx.evidence=make_window(dash,now,now+timedelta(seconds=1600))
+    tx.credit_budget=proof(tx.evidence)
     tx.control_budget=provider.ControlBudget()
     tx.check_spending=Mock();tx.reconcile.reset_mock();tx.verify_activation=Mock()
     root=b'root receipt'

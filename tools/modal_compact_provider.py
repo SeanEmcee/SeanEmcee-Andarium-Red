@@ -400,17 +400,18 @@ class CompactTransaction:
             raise ValueError('admitted capacity or dashboard window mutated')
         admit(self.plan,self.evidence,self.deadline,fresh=fresh)
 
-    def check_spending(self):
+    def check_spending(self,*,prospective=None):
         remaining(self.deadline)
         from modal_dependency_ingress import encode
         if encode(self.evidence)!=self._window_bytes:
             raise ValueError('admitted dashboard window mutated')
         admit(self.plan,self.evidence,self.deadline)
-        self.check_credit(prospective=self.state in ('reviewed','claimed'))
+        self.check_credit(prospective=(self.state in ('reviewed','claimed') if prospective is None else prospective))
 
     def check_credit(self,*,prospective=False):
         from modal_dependency_ingress import encode
-        if encode(self.credit_budget)!=self._credit_budget_bytes or validate_credit_proof(
+        check_sixth_dashboard(self.evidence['dashboard'])
+        if encode(self.evidence)!=self._window_bytes or encode(self.credit_budget)!=self._credit_budget_bytes or validate_credit_proof(
                 self.credit_budget,self.evidence['sha256'])!=self.estimate:
             raise ValueError('immutable admitted credit budget changed')
         return recheck_credit(self.credit_budget,self.workspace.billing.summary(cycle='2026-12'),
@@ -455,7 +456,7 @@ class CompactTransaction:
         self.verify_activation(fresh=True)
         try:
             admit(self.plan,self.evidence,self.deadline,fresh=True)
-            self.check_spending()
+            self.check_spending(prospective=True)
             verify_idle()
             pins(self.retained_read(MANIFEST,CAP))
             old=json.loads(self.retained_read('andarium-snapshot/snapshot_verified.json',4096))
@@ -469,14 +470,14 @@ class CompactTransaction:
             verify_five_failed_attempts(self.modal,self.volume,self.retained_read)
             absent(self.volume,control(GEN));absent(self.volume,prefix(GEN))
             raw=attempt_receipt(self.source,GEN,8*GIB,self.plan,self.duration,self.estimate,credit_budget=self.credit_budget)
-            self.check_spending()
+            self.check_spending(prospective=True)
             verify_idle()
             admit(self.plan,self.evidence,self.deadline,fresh=True)
             self.verify_activation(fresh=True)
             from modal_compact_launcher import validate_time
             validate_time(self)
             self.write_control(control(GEN)+'attempt.json',raw,4096)
-            self.check_spending()
+            self.check_spending(prospective=True)
             verify_idle()
         except BaseException:
             self.reconcile()

@@ -13,8 +13,9 @@ import stat
 from time import monotonic
 
 from modal_changed_layer import remaining,GIB
-from modal_compact_completion import attempt_receipt,control,utc,window_dashboard
-from modal_compact_credit_budget import validate_proof as validate_credit_proof, MAX_PROVIDER_SECONDS
+from modal_compact_completion import attempt_receipt,control,utc,window_dashboard,check_sixth_dashboard
+from modal_compact_credit_budget import (validate_proof as validate_credit_proof, MAX_PROVIDER_SECONDS,
+    PUBLISH_SECONDS,COMMIT_SECONDS,INDEPENDENT_SECONDS)
 from modal_compact_runtime import PhaseBudget,VOLUME_MOUNT
 from modal_compact_topology import CompactCapacity
 from modal_dependency_ingress import encode
@@ -28,6 +29,7 @@ ENTRY='modal_compact_entry.py'
 SOURCE_CAP=4*1024**2
 OUTPUT_CAP=8*1024**2
 REQUEST_CAP=16384
+REVIEWED_PHASES=PhaseBudget(PUBLISH_SECONDS,COMMIT_SECONDS,INDEPENDENT_SECONDS)
 NAMES=(
     'modal_prepare_guest.py','modal_isolated_prepare.py','modal_changed_layer.py',
     'modal_checkpoint_transaction.py','modal_checkpoint_transport.py','modal_checkpoint_stage.py',
@@ -62,9 +64,10 @@ def seals(files):
     return {name:hashlib.sha256(raw).hexdigest() for name,raw in files.items()}
 
 def request(source,plan,evidence,duration,estimate,budget,seconds,files,*,credit_budget,writer_expires_utc):
-    if type(budget) is not PhaseBudget or type(seconds) is not int or not 0<seconds<=duration<=1800:
+    if type(budget) is not PhaseBudget or budget!=REVIEWED_PHASES or type(seconds) is not int or not 0<seconds<=duration<=1800:
         raise ValueError('invalid remaining guest budget')
     budget.cutoff(monotonic()+seconds)
+    check_sixth_dashboard(evidence['dashboard'])
     if validate_credit_proof(credit_budget,evidence['sha256'])!=estimate:
         raise ValueError('guest credit reserve differs')
     raw=attempt_receipt(source,GEN,8*GIB,plan,duration,estimate,credit_budget=credit_budget)
@@ -86,12 +89,15 @@ def checked_request(raw,expected,tools,volume):
         raise ValueError('invalid compact guest request')
     plan=CompactCapacity(**doc['capacity']).validate()
     budget=PhaseBudget(**doc['phases'])
+    if budget!=REVIEWED_PHASES:
+        raise ValueError('independent verification phase reservation differs')
     if type(doc['seconds']) is not int or type(doc['duration']) is not int or not 0<doc['seconds']<=doc['duration']<=1800:
         raise ValueError('invalid guest time bounds')
     deadline=monotonic()+doc['seconds']
     from datetime import datetime, timezone, timedelta
     now=datetime.now(timezone.utc)
-    _,expires=window_dashboard(doc['dashboard'],now)
+    dashboard,expires=window_dashboard(doc['dashboard'],now)
+    check_sixth_dashboard(dashboard)
     writer_expires=utc(doc['writer_expires_utc'])
     if not now<writer_expires<=min(expires-timedelta(seconds=budget.independent_seconds),
                                       now+timedelta(seconds=MAX_PROVIDER_SECONDS)):
