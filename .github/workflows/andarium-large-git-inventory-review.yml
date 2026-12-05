@@ -1,0 +1,29 @@
+name: Andarium Red - bounded large Git inventory review
+on:
+  push:
+    branches: [build/modal-android17-readiness]
+    paths: ['tools/modal_offline_repo.py','tools/test_modal_large_git_inventory.py','.github/workflows/andarium-large-git-inventory-review.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-large-git-inventory-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reproduce oversized actual Git tree and verify bounded offline inventory
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
+          git diff --exit-code 98c70016ea68561105f7c0ef0d4ca0b67e896c4d HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json docs/modal-compact-fourth-authorization.json docs/modal-compact-fourth-activation-decision.json tools/modal_offline_kernel.py tools/modal_isolated_prepare.py tools/modal_compact_provider.py
+          test ! -e docs/modal-compact-fifth-authorization.json
+          test ! -e docs/modal-compact-fifth-activation-decision.json
+          python3 -m py_compile tools/modal_offline_repo.py tools/test_modal_large_git_inventory.py
+          timeout 120s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_large_git_inventory.py

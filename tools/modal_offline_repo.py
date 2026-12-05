@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import re
+import selectors
 import stat
 import subprocess
 import sys
@@ -28,6 +29,13 @@ HEX40 = re.compile(r'[0-9a-f]{40}')
 POINTER = re.compile(rb'version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize (0|[1-9][0-9]*)\n')
 LFS_LINE = re.compile(rb'([0-9a-f]{64}) ([*-]) (.+)')
 MAX_REPORT = 8 * 1024**2
+# Tree inventories are streamed, not treated as ordinary command reports.
+# Bound record size, total bytes and entries independently; never allocate
+# a full recursive tree report. Object checks use fixed small batches.
+TREE_RECORD_CAP = 64 * 1024
+TREE_STREAM_CAP = 256 * 1024**2
+TREE_ENTRY_CAP = 1_000_000
+OBJECT_BATCH = 4096
 
 
 class Guard:
@@ -63,6 +71,44 @@ class Guard:
             data=report.read(cap+1)
         self.remaining()
         return data
+
+    def tree_records(self,cwd,*args):
+        """Yield complete bounded NUL records; enforce deadline even on silence."""
+        pending=b''
+        total=count=0
+        with subprocess.Popen(args,cwd=cwd,env=self.env,stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE) as proc:
+            try:
+                with selectors.DefaultSelector() as sel:
+                    sel.register(proc.stdout,selectors.EVENT_READ)
+                    while True:
+                        if not sel.select(self.remaining()):
+                            raise TimeoutError('offline tree inventory deadline reached')
+                        block=os.read(proc.stdout.fileno(),64*1024)
+                        if not block:
+                            break
+                        total+=len(block)
+                        if total>TREE_STREAM_CAP:
+                            raise ValueError('pinned tree stream exceeds byte bound')
+                        parts=(pending+block).split(b'\0')
+                        pending=parts.pop()
+                        if len(pending)>TREE_RECORD_CAP:
+                            raise ValueError('pinned tree record exceeds bound')
+                        for record in parts:
+                            count+=1
+                            if count>TREE_ENTRY_CAP or not 0<len(record)<=TREE_RECORD_CAP:
+                                raise ValueError('pinned tree inventory exceeds record bound')
+                            self.remaining()
+                            yield record
+                if pending:
+                    raise ValueError('truncated pinned Git tree record')
+                if proc.wait(timeout=self.remaining())!=0:
+                    raise subprocess.CalledProcessError(proc.returncode,args)
+                self.remaining()
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
     def git(self, cwd, *args, **kw):
         return self.run(cwd,'git',*args,**kw)
@@ -389,6 +435,29 @@ def initialize_control(aosp,kernarium,repo_source,manifest_source,repo_revision,
     print('NO_PROJECT_SYNC_OR_PREPARED_MARKER',flush=True)
 
 
+def object_report(guard,cwd,args,oids,*,allow_missing):
+    """Check every requested OID exactly once in bounded command reports."""
+    found={}
+    missing=[]
+    for offset in range(0,len(oids),OBJECT_BATCH):
+        order=oids[offset:offset+OBJECT_BATCH]
+        report=guard.run(cwd,*args,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
+                         input_bytes=('\n'.join(order)+'\n').encode())
+        rows=report.decode('ascii').splitlines()
+        if len(rows)!=len(order):
+            raise ValueError('incomplete Git object report')
+        for oid,row in zip(order,rows):
+            fields=row.split()
+            if allow_missing and fields==[oid,'missing']:
+                missing.append(oid)
+            elif len(fields)==3 and fields[:2]==[oid,'blob'] and fields[2].isdigit():
+                found[oid]=int(fields[2])
+            else:
+                raise ValueError('unexpected local or retained blob report: '+oid)
+        guard.remaining()
+    return found,missing
+
+
 def required_blobs(guard,aosp,path,revision):
     """Read the exact pinned tree and identify missing local checkout blobs.
 
@@ -402,39 +471,25 @@ def required_blobs(guard,aosp,path,revision):
     if not gitdir.is_dir() or not gitdir.resolve(strict=True).is_relative_to(control):
         raise ValueError('missing or redirected Repo project Git directory')
     args=('git','--git-dir='+str(gitdir))
-    raw=guard.run(aosp,*args,'ls-tree','-r','-z','--full-tree',revision)
     oids=set()
-    for record in raw.split(b'\0'):
-        if not record:
-            continue
-        meta,sep,name=record.partition(b'\t')
-        fields=meta.split(b' ')
-        if not sep or not name or len(fields)!=3 or not re.fullmatch(rb'[0-9a-f]{40}',fields[2]):
-            raise ValueError('invalid pinned Git tree listing')
-        if fields[1]==b'blob':
-            oids.add(fields[2].decode())
-        elif fields[1]!=b'commit':
-            raise ValueError('unexpected Git tree object type')
-    if len(oids)>100000:
-        raise ValueError('project blob inventory exceeds bound')
+    print('PINNED_GIT_INVENTORY_BEGIN path='+path,flush=True)
+    # Consume the actual pinned tree as a sequence, preserving type and
+    # identity checks, but never requiring its entire path listing in RAM.
+    from contextlib import closing
+    with closing(guard.tree_records(aosp,*args,'ls-tree','-r','-z','--full-tree',revision)) as records:
+        for record in records:
+            meta,sep,name=record.partition(b'\t')
+            fields=meta.split(b' ')
+            if not sep or not name or len(fields)!=3 or not re.fullmatch(rb'[0-9a-f]{40}',fields[2]):
+                raise ValueError('invalid pinned Git tree listing')
+            if fields[1]==b'blob':
+                oids.add(fields[2].decode())
+            elif fields[1]!=b'commit':
+                raise ValueError('unexpected Git tree object type')
     if not oids:
         return {},[]
     order=sorted(oids)
-    report=guard.run(aosp,*args,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
-                     input_bytes=('\n'.join(order)+'\n').encode())
-    rows=report.decode('ascii').splitlines()
-    if len(rows)!=len(order):
-        raise ValueError('incomplete Git object report')
-    found={}
-    missing=[]
-    for oid,row in zip(order,rows):
-        fields=row.split()
-        if fields==[oid,'missing']:
-            missing.append(oid)
-        elif len(fields)==3 and fields[0]==oid and fields[1]=='blob' and fields[2].isdigit():
-            found[oid]=int(fields[2])
-        else:
-            raise ValueError('unexpected local blob report')
+    found,missing=object_report(guard,aosp,args,order,allow_missing=True)
     print('PINNED_GIT_BLOBS path='+path+' total='+str(len(order))+' missing='+str(len(missing)),flush=True)
     return found,missing
 
@@ -475,20 +530,11 @@ def deliver_missing_blobs(guard,aosp,donor,path,revision,remaining_bytes):
     if not objects.is_dir() or not objects.is_relative_to(control):
         raise ValueError('candidate object directory escapes Repo control')
     # Verify all missing object sizes before writing any of this project.
-    report=guard.git(worktree,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
-                     input_bytes=('\n'.join(missing)+'\n').encode())
-    rows=report.decode('ascii').splitlines()
-    if len(rows)!=len(missing):
-        raise ValueError('incomplete retained Git object report')
-    sizes={}
-    for oid,row in zip(missing,rows):
-        fields=row.split()
-        if len(fields)!=3 or fields[:2]!=[oid,'blob'] or not fields[2].isdigit():
-            raise ValueError('missing or invalid retained blob: '+oid)
-        size=int(fields[2])
-        if size>64*1024**2:
-            raise ValueError('individual retained blob exceeds 64MiB import bound')
-        sizes[oid]=size
+    sizes,unexpected=object_report(guard,worktree,('git',),missing,allow_missing=False)
+    if unexpected or len(sizes)!=len(missing):
+        raise ValueError('incomplete retained Git object inventory')
+    if any(size>64*1024**2 for size in sizes.values()):
+        raise ValueError('individual retained blob exceeds 64MiB import bound')
     total=sum(sizes.values())
     if total>remaining_bytes:
         raise ValueError('missing pinned Git blob aggregate reservation exceeded')
