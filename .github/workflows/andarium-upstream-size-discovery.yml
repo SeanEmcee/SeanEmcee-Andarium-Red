@@ -1,0 +1,23 @@
+name: Andarium Red - upstream metadata-only research
+on:
+  push:
+    branches: [review/modal-upstream-size-discovery-20261205]
+    paths: ['.github/workflows/andarium-upstream-size-discovery.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-upstream-size-discovery-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify existing-object admission and inspect public capability advertisement
+        run: |
+          set -euo pipefail
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_upstream_recovery_inventory.py
+          curl --fail --silent --show-error --max-time 20 --max-filesize 65536 --retry 0 --proto '=https' -H 'Git-Protocol: version=2' -o "$RUNNER_TEMP/upstream-caps" 'https://android.googlesource.com/platform/prebuilts/build-tools/info/refs?service=git-upload-pack'
+          python3 -B tools/modal_upstream_recovery_inventory.py --capabilities "$RUNNER_TEMP/upstream-caps"
+          echo 'PUBLIC_CAPABILITY_ONLY; NO_BLOB_DOWNLOAD; NO_PROVIDER_ACCESS; NONPROMOTABLE_RESEARCH_BRANCH'
