@@ -1,0 +1,33 @@
+name: Andarium Red - isolated LFS discovery diagnostic
+on:
+  push:
+    branches: [review/modal-runtime-scale-20261204]
+    paths: ['.github/workflows/andarium-runtime-lfs-discovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-runtime-scale-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.ref == 'refs/heads/review/modal-runtime-scale-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact diagnostic-only delta and protected owner records
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'd8d16417c503c7477cd25a2bf661e3b50f8cc5f1'
+          git diff --exit-code 'd8d16417c503c7477cd25a2bf661e3b50f8cc5f1' HEAD -- . ':!tools/test_modal_runtime_lfs_discovery.py' ':!.github/workflows/andarium-runtime-lfs-discovery.yml'
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          git lfs version
+      - name: Compare actual LFS read-only discovery without network
+        run: |
+          set -euo pipefail
+          timeout 200s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_runtime_lfs_discovery.py
