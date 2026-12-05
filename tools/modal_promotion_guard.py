@@ -199,6 +199,12 @@ def route(root,env,name,*,fetch_json=None,fetch_evidence=None):
     git(root,'merge-base','--is-ancestor',before,source)
     from modal_promotion_queue import PROMOTED,candidate as queue_candidate,discover_queue
     from modal_sixth_rejected_submission import REJECTED,INTEGRATION_BASE,candidate as correction_candidate,authenticate_successor
+    from modal_retained_donor_promotion import CONSUMED_SIXTH, LARGE, candidate as donor_candidate, authenticate_candidate
+    if before==CONSUMED_SIXTH and name==LARGE:
+        donor_candidate(root,source)
+        authenticate_candidate(source,monotonic()+40,fetch_json=fetch_json,fetch_evidence=fetch_evidence)
+        print('PROMOTION_EXACT_SUCCESSOR_AND_REVIEW_AUTHENTICATED; HISTORICAL_BODIES_PRESERVED; NO_PROVIDER_ACCESS',flush=True)
+        return 'promotion'
     if name==READONLY_EVIDENCE and before!=INTEGRATION_BASE:
         return 'historical'
     if before in (REJECTED,INTEGRATION_BASE):
