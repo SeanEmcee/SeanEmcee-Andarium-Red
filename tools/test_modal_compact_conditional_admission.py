@@ -70,7 +70,7 @@ def main():
     assert (root/'tools/modal_isolated_prepare.py').read_bytes()==l.git(root,'show',a.CREDIT_BASE+':tools/modal_isolated_prepare.py')
     assert (root/'tools/modal_compact_layer.py').read_bytes()==l.git(root,'show',a.SIXTH_BASE+':tools/modal_compact_layer.py')
     assert (root/'tools/modal_offline_repo.py').read_bytes()==l.git(root,'show',a.RUNTIME_LFS+':tools/modal_offline_repo.py')
-    for rejected in (a.TIMING_REVIEW,a.RUNTIME_DIAGNOSTIC,a.RUNTIME_GIT,a.RUNTIME_LFS_DIAGNOSTIC,a.RUNTIME_LFS,a.QUALIFIED_RUNTIME):
+    for rejected in (a.TIMING_REVIEW,a.RUNTIME_DIAGNOSTIC,a.RUNTIME_GIT,a.RUNTIME_LFS_DIAGNOSTIC,a.RUNTIME_LFS,a.QUALIFIED_RUNTIME,a.PROMOTED):
         reject(lambda:a.candidate(root,rejected))
     # Bind the tested owning source into the existing sealed guest bundle.
     from modal_compact_execution import source_bundle,seals
@@ -102,8 +102,13 @@ def main():
                     'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
         d={'schema':1,'reviewed_candidate':candidate,'review_run_id':1111,'review_job_id':2222,
            'production_activation_approved':True,'exclusive_workspace':True,'egress_metric':EGRESS_METRIC}
-        spec=(1111,2222,candidate,a.PROMOTION_WORKFLOW,a.PROMOTION_STEP,a.PROMOTION_MARKERS)
-        specs=(*a.PRIOR,a.RUNTIME_REVIEW_SPEC,spec)
+        from test_modal_promotion_queue import queue_fixture
+        spec=(1111,2222,candidate,a.QUEUE_WORKFLOW,a.QUEUE_STEP,a.QUEUE_MARKERS)
+        specs=(*a.PRIOR,a.RUNTIME_REVIEW_SPEC,a.ORIGINAL_REVIEW)
+        def all_evidence(specs,bad=None):
+            historical=evidence(specs,bad=bad)
+            q=queue_fixture(candidate,bad=bad)
+            return lambda path,cap,end:q(path,cap,end) if path in q.paths else historical(path,cap,end)
         checkout(candidate)
         parent=commit(a.DECISION,d)
         plan=CompactCapacity(224*1024**2,146*GIB,0,0,0)
@@ -130,7 +135,7 @@ def main():
             return current,env,fetch,row,ref
         current,env,fetch,row,ref=setup(parent,approval(parent))
         def check(env=env,fetch=fetch,ev=None):
-            return a.conditional_admission(repo,env,fetch=fetch,fetch_evidence=evidence(specs) if ev is None else ev)
+            return a.conditional_admission(repo,env,fetch=fetch,fetch_evidence=all_evidence(specs) if ev is None else ev)
         proof=check()
         assert a.recheck_admission(repo,env,proof,fresh=True,fetch=fetch)==proof
         reject(lambda:a.recheck_admission(repo,env,proof|{'run_id':'999'},fresh=True,fetch=fetch))
@@ -138,7 +143,7 @@ def main():
         # inert authenticated GitHub responses. Invalid records must stop
         # even a provider whose every attribute would raise AssertionError.
         real_gate=a.conditional_admission
-        with patch.object(a,'conditional_admission',side_effect=lambda r,e:real_gate(r,e,fetch=fetch,fetch_evidence=evidence(specs))):
+        with patch.object(a,'conditional_admission',side_effect=lambda r,e:real_gate(r,e,fetch=fetch,fetch_evidence=all_evidence(specs))):
             assert provider.require_runtime_qualification(repo,env)==proof
             reject(lambda:provider.CompactTransaction(NoProvider(),repo,env|{'GITHUB_ACTOR':'other'}))
         badtx=provider.CompactTransaction.__new__(provider.CompactTransaction)
@@ -154,12 +159,12 @@ def main():
         badtx.state='bound'
         reject(lambda:badtx.finish({}))
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
-        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in (*a.EXTRA,*a.CREDIT_EXTRA,*a.RUNTIME_EXTRA)],a.RUNTIME_REVIEW_SPEC[0],1111):
-            reject(lambda:check(ev=evidence(specs,bad=rid)))
+        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in (*a.EXTRA,*a.CREDIT_EXTRA,*a.RUNTIME_EXTRA)],a.RUNTIME_REVIEW_SPEC[0],a.ORIGINAL_REVIEW[0],1111):
+            reject(lambda:check(ev=all_evidence(specs,bad=rid)))
         # A successful two-job workflow must include both exact jobs, with
         # distinct job IDs and both original executable receipts.
-        actual=evidence(specs)
-        for rid in (47464040993,47465131591,47466422655,47466422679,47471440336,47472886525,47473297769,47473752738,47474025158,47484538560,1111):
+        actual=all_evidence(specs)
+        for rid in (47464040993,47465131591,47466422655,47466422679,47471440336,47472886525,47473297769,47473752738,47474025158,47484538560,47487648462,1111):
             key=ROOT+'runs/'+str(rid)
             wrong=json.loads(actual(key,1048576,0))|{'head_branch':BRANCH}
             reject(lambda:check(ev=lambda path,cap,end:json.dumps(wrong).encode() if path==key else actual(path,cap,end)))

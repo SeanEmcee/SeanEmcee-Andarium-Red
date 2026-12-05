@@ -195,10 +195,16 @@ def route(root,env,name,*,fetch_json=None,fetch_evidence=None):
     if git(root,'rev-parse','HEAD').decode().strip()!=source or git(root,'status','--porcelain','--untracked-files=all'):
         raise ValueError('promotion checkout differs')
     git(root,'merge-base','--is-ancestor',before,source)
-    if before!=BASE or git(root,'rev-list','--parents','-n','1',source).decode().split()==[source,BASE]:
+    from modal_promotion_queue import PROMOTED,candidate as queue_candidate,discover_queue
+    if before==PROMOTED:
+        queue_candidate(root,source)
+        discover_queue(source,fetch_json=fetch_json,fetch_evidence=fetch_evidence)
+    elif before==BASE and git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,BASE]:
+        if source!=PROMOTED:raise ValueError('original promotion cannot be replayed to a different source')
+        validate_candidate(root,source)
+        verify_review(source,fetch_json=fetch_json,fetch_evidence=fetch_evidence)
+    else:
         return 'historical'
-    candidate(root,source)
-    verify_review(source,fetch_json=fetch_json,fetch_evidence=fetch_evidence)
     print('PROMOTION_EXACT_SUCCESSOR_AND_REVIEW_AUTHENTICATED; HISTORICAL_BODIES_PRESERVED; NO_PROVIDER_ACCESS',flush=True)
     return 'promotion'
 

@@ -417,9 +417,13 @@ from modal_promotion_guard import (RUNTIME as QUALIFIED_RUNTIME,REVIEW_BRANCH as
 RUNTIME_REVIEW_SPEC=(47484538560,145563018669,QUALIFIED_RUNTIME,
     RUNTIME_FINAL_WORKFLOW,RUNTIME_FINAL_STEP,RUNTIME_FINAL_MARKERS)
 
+from modal_promotion_queue import (PROMOTED,QUEUE_BRANCH,WORKFLOW as QUEUE_WORKFLOW,
+    STEP as QUEUE_STEP,MARKERS as QUEUE_MARKERS,ORIGINAL_REVIEW,
+    candidate as queue_candidate,authenticate_queue)
+
 def candidate(root,source):
     runtime_candidate(root,QUALIFIED_RUNTIME)
-    validate_promotion_candidate(root,source)
+    queue_candidate(root,source)
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -526,8 +530,8 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
         authenticate_review(spec,deadline,fetch=fetch_evidence)
     authenticate_retry_evidence(deadline,fetch_evidence)
     authenticate_review(RUNTIME_REVIEW_SPEC,deadline,fetch=fetch_evidence,branch=RUNTIME_BRANCH)
-    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],PROMOTION_WORKFLOW,PROMOTION_STEP,PROMOTION_MARKERS)
-    authenticate_review(spec,deadline,fetch=fetch_evidence,branch=PROMOTION_BRANCH)
+    authenticate_review(ORIGINAL_REVIEW,deadline,fetch=fetch_evidence,branch=PROMOTION_BRANCH)
+    authenticate_queue(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],deadline,fetch=fetch_evidence)
     if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
         raise ValueError('conditional admission evidence changed during review')
     fresh_window(doc,plan)

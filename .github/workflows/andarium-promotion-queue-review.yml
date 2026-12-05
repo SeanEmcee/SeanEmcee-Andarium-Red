@@ -1,0 +1,91 @@
+name: Andarium Red - serialized promotion queue compatibility
+on:
+  push:
+    branches: [review/modal-promotion-queue-20261204]
+    paths: ['.github/workflows/andarium-promotion-queue-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-promotion-queue-review
+  cancel-in-progress: false
+  queue: max
+jobs:
+  orchestration:
+    if: github.ref == 'refs/heads/review/modal-promotion-queue-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: andarium-promotion-queue-isolated-probes
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact cancelled review path without provider access
+        run: timeout 40s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_promotion_queue.py --probe orchestration
+  execution:
+    if: github.ref == 'refs/heads/review/modal-promotion-queue-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: andarium-promotion-queue-isolated-probes
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact cancelled review path without provider access
+        run: timeout 40s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_promotion_queue.py --probe execution
+  provider:
+    if: github.ref == 'refs/heads/review/modal-promotion-queue-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: andarium-promotion-queue-isolated-probes
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact cancelled review path without provider access
+        run: timeout 40s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_promotion_queue.py --probe provider
+  exposure:
+    if: github.ref == 'refs/heads/review/modal-promotion-queue-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: andarium-promotion-queue-isolated-probes
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact cancelled review path without provider access
+        run: timeout 40s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_promotion_queue.py --probe exposure
+  review:
+    needs: [orchestration, execution, provider, exposure]
+    if: github.ref == 'refs/heads/review/modal-promotion-queue-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify queue successor and authenticate preserved promotion evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 35s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_promotion_queue.py
+          timeout 75s env PYTHONPATH=tools python3 -B -c 'from modal_promotion_queue import *; historical_evidence(monotonic()+70); print(MARKERS[1],flush=True)'
+          timeout 60s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_conditional_admission.py

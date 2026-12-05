@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: andarium-modal-build-readiness
   cancel-in-progress: false
+  queue: max
 jobs:
   evidence:
     if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
