@@ -1,0 +1,40 @@
+name: Andarium Red - upstream packet-line compatibility review
+on:
+  push:
+    branches: [review/modal-upstream-pktline-20261205]
+    paths: ['.github/workflows/andarium-upstream-pktline-review.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-upstream-pktline-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Execute original failure and corrected protocol tests
+        run: |
+          set -euo pipefail
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_upstream_recovery_inventory.py
+      - name: Inspect actual upstream advertised capabilities and conditional size metadata
+        run: |
+          set -euo pipefail
+          cap="$RUNNER_TEMP/upstream-caps"
+          endpoint=https://android.googlesource.com/platform/prebuilts/build-tools
+          curl --fail --silent --show-error --max-time 20 --max-filesize 65536 --retry 0 --proto '=https' -H 'Git-Protocol: version=2' -o "$cap" "$endpoint/info/refs?service=git-upload-pack"
+          python3 -B tools/modal_upstream_recovery_inventory.py --capabilities "$cap"
+          if ! PYTHONPATH=tools python3 -B -c 'import sys; from pathlib import Path; from modal_upstream_recovery_inventory import capabilities; c=capabilities(Path(sys.argv[1]).read_bytes()); sys.exit(0 if b"object-info" in c and b"filter" in c.get(b"fetch",b"").split() else 1)' "$cap"; then
+            echo 'PUBLIC_SIZE_QUERY_UNAVAILABLE; NO_BLOB_DOWNLOAD; NO_PROVIDER_ACCESS'
+            exit 0
+          fi
+          root="$RUNNER_TEMP/upstream-tree"
+          git init --bare --object-format=sha1 "$root"
+          (ulimit -f 16384; timeout 25s env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git -C "$root" -c protocol.version=2 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8 fetch --no-tags --depth=1 --filter=blob:none --no-recurse-submodules "$endpoint" 9b6c8c6a2f582a9d7817fd8275c8014959c60cc4)
+          dest="$RUNNER_TEMP/upstream-request"
+          timeout 25s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/modal_upstream_recovery_inventory.py --request "$cap" "$root" "$dest"
+          curl --fail --silent --show-error --max-time 20 --max-filesize 1048576 --retry 0 --proto '=https' -H 'Git-Protocol: version=2' -H 'Content-Type: application/x-git-upload-pack-request' -H 'Accept: application/x-git-upload-pack-result' --data-binary @"$dest/request" -o "$dest/response" "$endpoint/git-upload-pack"
+          python3 -B tools/modal_upstream_recovery_inventory.py --sizes "$dest/ids.json" "$dest/response"
+          echo 'PUBLIC_SIZE_METADATA_ONLY; NO_PROVIDER_ACCESS; NONPROMOTABLE_RESEARCH_BRANCH'

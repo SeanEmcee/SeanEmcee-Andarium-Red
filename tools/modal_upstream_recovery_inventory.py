@@ -32,8 +32,12 @@ def packets(raw):
         if not 4<n<=65520 or pos+n-4>len(raw):
             raise ValueError('truncated or unsupported packet')
         body=raw[pos:pos+n-4];pos+=n-4
-        if not body.endswith(b'\n'):raise ValueError('invalid packet line')
-        lines.append(body[:-1])
+        # gitprotocol-common: accept text pkt-lines with or without LF.
+        # Strip exactly one optional LF; reject embedded control bytes.
+        line=body[:-1] if body.endswith(b'\n') else body
+        if not line or any(b<32 or b>126 for b in line):
+            raise ValueError('invalid packet line')
+        lines.append(line)
     raise ValueError('missing final flush')
 
 def capabilities(raw):
@@ -117,4 +121,19 @@ if __name__=='__main__':
         caps=capabilities(Path(sys.argv[2]).read_bytes())
         print('PUBLIC_UPSTREAM_CAPABILITIES='+json.dumps(sorted(x.decode() for x in caps)),flush=True)
         print('PUBLIC_OBJECT_INFO_ADVERTISED='+str(b'object-info' in caps).upper(),flush=True)
+    elif len(sys.argv)==5 and sys.argv[1]=='--request':
+        caps=capabilities(Path(sys.argv[2]).read_bytes())
+        if b'object-info' not in caps or b'filter' not in caps.get(b'fetch',b'').split():
+            raise ValueError('metadata-only protocol unavailable')
+        proof,ids=inventory(Path(sys.argv[3]).resolve(strict=True),REVISION,OID,deadline=monotonic()+20,expected_count=EXPECTED_BLOBS)
+        if proof!=EXACT_TREE_PROOF:raise ValueError('exact pinned inventory receipt differs')
+        dest=Path(sys.argv[4])
+        dest.mkdir(exist_ok=False)
+        (dest/'ids.json').write_text(json.dumps(ids))
+        (dest/'request').write_bytes(size_request(ids))
+    elif len(sys.argv)==4 and sys.argv[1]=='--sizes':
+        ids=json.loads(Path(sys.argv[2]).read_text())
+        found=sizes(Path(sys.argv[3]).read_bytes(),ids)
+        if len(found)!=EXPECTED_BLOBS or found.get(OID)!=19:raise ValueError('known exact object size or inventory count differs')
+        print('PUBLIC_UPSTREAM_SIZE_REPORT='+json.dumps({'objects':len(found),'logical_bytes':sum(found.values()),'max_blob_bytes':max(found.values()),'target_bytes':found[OID],'inventory_sha256':hashlib.sha256(('\n'.join(ids)+'\n').encode()).hexdigest(),'size_report_sha256':hashlib.sha256(Path(sys.argv[3]).read_bytes()).hexdigest(),'content_verified':False},sort_keys=True),flush=True)
     else:raise SystemExit('explicit metadata-only capability audit required')
