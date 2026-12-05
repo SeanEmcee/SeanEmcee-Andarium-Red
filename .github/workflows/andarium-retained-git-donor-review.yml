@@ -1,0 +1,36 @@
+name: Andarium Red - retained Git donor source-only review
+on:
+  push:
+    branches: [review/modal-retained-git-donor-20261205]
+    paths: ['.github/workflows/andarium-retained-git-donor-review.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-retained-git-donor-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-git-donor-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Preserve all owner and execution records and reproduce retained object failure
+        run: |
+          set -euo pipefail
+          git diff --exit-code a5e2ca6f8fa4b7d160af94109bf4554d63ca359c HEAD -- scripts tests integrate_andarium.py 'docs/modal-*.json' tools/modal_compact_provider.py tools/modal_compact_launcher.py .github/workflows/andarium-compact-preparation-once.yml
+          test "$(git rev-parse HEAD^)" = "a5e2ca6f8fa4b7d160af94109bf4554d63ca359c"
+          python3 -m py_compile tools/modal_offline_repo.py tools/test_modal_retained_git_donor.py
+          mkdir "$RUNNER_TEMP/retained-donor-fixture"
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_retained_git_donor.py --create "$RUNNER_TEMP/retained-donor-fixture"
+          timeout 110s sudo unshare --mount --net --propagation private bash -euc '
+            for d in donor bad escape; do
+              mount --bind "$2/$d" "$2/$d"
+              mount -o remount,bind,ro "$2/$d"
+            done
+            runuser -u "$1" -- python3 -B "$3" --check "$2"
+          ' -- "$(id -un)" "$RUNNER_TEMP/retained-donor-fixture" "$PWD/tools/test_modal_retained_git_donor.py"
+          timeout 100s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_large_git_inventory.py
