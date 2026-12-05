@@ -1,0 +1,28 @@
+name: Andarium Red - exact sixth evidence integration review
+on:
+  push:
+    branches: [review/modal-sixth-evidence-integration-36f949ff-20261205]
+    paths: ['.github/workflows/andarium-sixth-evidence-integration-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-sixth-evidence-integration-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-sixth-evidence-integration-36f949ff-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify exact successor and authenticate preserved review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 85s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_sixth_rejected_submission.py
+          timeout 45s env PYTHONPATH=tools python3 -B -c 'from modal_sixth_rejected_submission import *; d=monotonic()+40; authenticate_successor(INTEGRATION_BASE,d); verify_rejected_run(d); print(INTEGRATION_MARKERS[2],flush=True)'

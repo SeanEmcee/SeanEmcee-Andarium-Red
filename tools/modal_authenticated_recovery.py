@@ -32,7 +32,7 @@ def remaining(deadline):
 def github_read(path,cap,deadline):
     # Only fixed repository Actions GET endpoints. gh owns authentication
     # and redirects; do not expose token values or forward them to the guest.
-    if not re.fullmatch(r'repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/(?:runs/[1-9][0-9]*(?:/jobs\?filter=all&per_page=100)?|jobs/[1-9][0-9]*/logs)',path):
+    if not re.fullmatch(r'repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/(?:runs/[1-9][0-9]*(?:/jobs\?filter=all&per_page=100)?|jobs/[1-9][0-9]*/logs|workflows/(?:andarium-sixth-rejected-submission-review|andarium-sixth-evidence-integration-review)\.yml/runs\?event=push&head_sha=[0-9a-f]{40}&per_page=100)',path):
         raise ValueError('unreviewed GitHub evidence endpoint')
     command=['gh','api','--hostname','github.com','--method','GET']
     # Actions job logs contain ANSI sequences in unrelated setup lines.
