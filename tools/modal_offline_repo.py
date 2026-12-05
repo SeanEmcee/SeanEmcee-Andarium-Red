@@ -269,6 +269,13 @@ def install_local_lfs(guard,project,boundary,payload_root,entries,*,source_layou
 
 def verify_lfs(guard, project, *, materialize, payload_root=None, boundary=None, source_layout='sealed'):
     entries=lfs_entries(guard,project)
+    return _verify_discovered_lfs(guard,project,entries,materialize=materialize,
+        payload_root=payload_root,boundary=boundary,source_layout=source_layout)
+
+
+def _verify_discovered_lfs(guard,project,entries,*,materialize,payload_root,boundary,source_layout):
+    """Serial continuation after exact pointer discovery and byte reservation."""
+    guard.remaining()
     if not entries:
         return 0
     if materialize:
@@ -693,6 +700,39 @@ def verify_clean_worktrees(guard,aosp,expected):
     guard.remaining()
 
 
+def verify_all_project_lfs(guard,aosp,expected,*,payload_root,source_layout):
+    """Bound discovery to four readers; reserve and materialize serially.
+
+    All readers finish before any Git LFS config, object store or worktree
+    changes. Each reader has isolated counters but the original absolute
+    deadline and identical Git environment. No discovery-based skip:
+    every pinned project, including those without .lfsconfig, is scanned.
+    """
+    from contextlib import closing
+    def inspect(path):
+        guard.remaining()
+        reader=Guard(1,guard.limit)
+        reader.deadline=guard.deadline
+        reader.env=guard.env.copy()
+        project=aosp/path
+        entries=lfs_entries(reader,project)
+        if reader.files!=0 or reader.bytes!=sum(size for _,_,size in entries):
+            raise ValueError('LFS discovery accounting differs')
+        return project,entries,reader.bytes
+    with closing(_project_batches(guard,expected,inspect)) as batches:
+        for batch in batches:
+            guard.remaining()
+            total=sum(count for _,_,count in batch)
+            if guard.bytes+total>guard.limit:
+                raise ValueError('LFS payload reservation exceeded')
+            guard.bytes+=total
+            for project,entries,_ in batch:
+                guard.remaining()
+                _verify_discovered_lfs(guard,project,entries,materialize=True,
+                    payload_root=payload_root,boundary=aosp,source_layout=source_layout)
+    guard.remaining()
+
+
 def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,payload_root=None,source_layout='sealed',max_git_bytes=0):
     guard=Guard(seconds,max_lfs_bytes)
     real_directory(aosp)
@@ -752,10 +792,9 @@ def offline_sync(aosp,kernarium,repo_revision,repo_tree,seconds,max_lfs_bytes,*,
         raise ValueError('post-sync pinned manifest differs')
     verify_projects(aosp,expected,timeout=min(1800,guard.remaining()))
     print('OFFLINE_REAL_REPO_LOCAL_SYNC_AND_PINS_PASS',flush=True)
-    # Scan every pinned project, not just .lfsconfig paths, and fail on any
-    # absent pointer/object/payload. Full scan time is not yet qualified.
-    for path in expected:
-        verify_lfs(guard,aosp/path,materialize=True,payload_root=payload_root,boundary=aosp,source_layout=source_layout)
+    # Scan every pinned project, preserving serial materialization and
+    # exact pointer/object/payload checks within the original deadline.
+    verify_all_project_lfs(guard,aosp,expected,payload_root=payload_root,source_layout=source_layout)
     guard.run(kernarium,'sh',str(kernarium/'android/lineage-24/build/preflight.sh'),
               '--aosp-source',str(aosp),'--source-only')
     print('OFFLINE_LFS_FILES_VERIFIED='+str(guard.files),flush=True)
