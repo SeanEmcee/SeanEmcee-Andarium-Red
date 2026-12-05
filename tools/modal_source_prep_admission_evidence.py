@@ -288,6 +288,52 @@ def failed_compact_diagnosis():
 
 
 
+def free_credit_projection(meter,rates):
+    """Prospective only: retain all USD25 prior reserves and USD2 new reserve.
+    No claim of credit eligibility, capacity, settled invoice or launch authority.
+    """
+    if type(meter) is not Decimal or not meter.is_finite() or meter<0:
+        raise ValueError('invalid authenticated gross meter')
+    from modal_compact_launcher import PRECHECK_SECONDS,MIN_PRODUCER_SECONDS,CREATE_MARGIN,PHASES
+    from modal_compact_provider import PRIOR_COMPACT_EXPOSURE
+    from modal_compact_completion import SIXTH_GROSS_FLOOR
+    if PRIOR_COMPACT_EXPOSURE!=Decimal('25'):
+        raise ValueError('historical reserve differs')
+    cpu,ram=rates_per_second(rates)
+    per_second=8*cpu+64*ram
+    minimum=PRECHECK_SECONDS+MIN_PRODUCER_SECONDS+PHASES.publish_seconds
+    maximum=1200
+    controller_min=minimum+PHASES.independent_seconds+CREATE_MARGIN
+    prior=Decimal('25');attempt=Decimal('2');limit=Decimal('30')
+    gross_at_max=meter+per_second*maximum
+    exposure=max(SIXTH_GROSS_FLOOR,gross_at_max)+prior+attempt
+    return {'meter':meter,'rate_per_second':per_second,'minimum_provider_seconds':minimum,
+            'minimum_controller_seconds':controller_min,'maximum_provider_seconds':maximum,
+            'initial_exposure':max(meter,SIXTH_GROSS_FLOOR)+prior+attempt,
+            'maximum_exposure':exposure,'maximum_compute':per_second*maximum,
+            'meter_ceiling_for_full_timeout':limit-prior-attempt-per_second*maximum,
+            'feasible':minimum<=maximum and 2*per_second*maximum<=attempt and exposure<=limit}
+
+
+def test_free_credit_projection():
+    rates={'cpu_hour_cost_sandbox':Decimal('0.141912'),'mem_gib_hour_cost_sandbox':Decimal('0.024012')}
+    p=free_credit_projection(Decimal('2.81932453'),rates)
+    assert p['minimum_provider_seconds']==1020 and p['minimum_controller_seconds']==1230
+    assert p['maximum_compute']==Decimal('0.89068800')
+    assert p['initial_exposure']==Decimal('29.83932453')
+    assert p['maximum_exposure']==Decimal('30.71001253') and not p['feasible']
+    edge=p['meter_ceiling_for_full_timeout']
+    assert edge==Decimal('2.10931200')
+    assert free_credit_projection(edge,rates)['feasible']
+    assert not free_credit_projection(edge+Decimal('0.00000001'),rates)['feasible']
+    assert not free_credit_projection(edge,rates|{'cpu_hour_cost_sandbox':Decimal('0.5')})['feasible']
+    for bad in (Decimal('-1'),Decimal('NaN'),Decimal('Infinity')):
+        try: free_credit_projection(bad,rates)
+        except ValueError: pass
+        else: raise AssertionError('invalid meter accepted')
+    print('FREE_CREDIT_PROSPECTIVE_BOUNDARY_REGRESSION_PASS; NO_PROVIDER_ACCESS',flush=True)
+
+
 def failed_retry_diagnosis(*,third=False,fourth=False,fifth=False):
     """Authenticate consumed attempts. Read-only, no Sandbox allocation."""
     import hashlib
@@ -481,6 +527,18 @@ def failed_retry_diagnosis(*,third=False,fourth=False,fifth=False):
     print('CURRENT_GROSS_USD='+str(m)+' BILLED_USD='+str(b)+'; NOT_SETTLED_INVOICE',flush=True)
     print(('SIXTH_PROPOSED_CONSERVATIVE_EXPOSURE_USD=' if fifth else 'FIFTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=' if fourth else 'FOURTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=' if third else 'THIRD_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=')+str(exposure)+' COMPUTE_RESERVE_USD='+str(reserve),flush=True)
     print(('ALL_FIVE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if fifth else 'ALL_FOUR_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if fourth else 'ALL_THREE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if third else 'BOTH_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED')+'; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+    return m,workspace.billing.rates()
+
+
+def free_credit_diagnosis():
+    from datetime import datetime,timezone
+    meter,rates=failed_retry_diagnosis(fifth=True)
+    p=free_credit_projection(meter,rates)
+    for key,value in p.items():
+        print('FREE_CREDIT_'+key.upper()+'='+str(value),flush=True)
+    print('FREE_CREDIT_OBSERVATION_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
+    print('CREDIT_ALLOWANCE_STORAGE_EGRESS_AND_INVOICE_SETTLEMENT_NOT_AUTHENTICATED; NO_LAUNCH_AUTHORITY',flush=True)
+
 
 
 if __name__=='__main__':
@@ -495,6 +553,10 @@ if __name__=='__main__':
         failed_retry_diagnosis(fourth=True)
     elif sys.argv[1:]==['--failed-fifth-diagnosis']:
         failed_retry_diagnosis(fifth=True)
+    elif sys.argv[1:]==['--free-credit-sixth-diagnosis']:
+        free_credit_diagnosis()
+    elif sys.argv[1:]==['--test-free-credit-projection']:
+        test_free_credit_projection()
     elif not sys.argv[1:]:
         inspect_only()
     else:
