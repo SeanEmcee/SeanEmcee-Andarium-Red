@@ -60,9 +60,13 @@ class Guard:
             raise TimeoutError('offline phase deadline reached')
         return left
 
-    def run(self, cwd, *args, cap=MAX_REPORT, input_bytes=None):
+    def run(self, cwd, *args, cap=MAX_REPORT, input_bytes=None, object_directory=None):
+        env=self.env
+        if object_directory is not None:
+            real_directory(object_directory)
+            env=self.env|{'GIT_OBJECT_DIRECTORY':str(object_directory)}
         with tempfile.TemporaryFile() as report:
-            subprocess.run(args,cwd=cwd,env=self.env,
+            subprocess.run(args,cwd=cwd,env=env,
                            **({'stdin':subprocess.DEVNULL} if input_bytes is None else {'input':input_bytes}),
                            stdout=report,check=True,timeout=self.remaining())
             if report.tell()>cap:
@@ -435,28 +439,52 @@ def initialize_control(aosp,kernarium,repo_source,manifest_source,repo_revision,
     print('NO_PROJECT_SYNC_OR_PREPARED_MARKER',flush=True)
 
 
-def object_report(guard,cwd,args,oids,*,allow_missing):
-    """Check every requested OID exactly once in bounded command reports."""
+def object_report(guard,cwd,args,oids,*,allow_missing,boundary=None):
+    """Inspect local objects without inheriting partial-clone promisor config.
+
+    Debian Git 2.39.5 can exit 128 on a missing promised blob even with
+    GIT_NO_LAZY_FETCH=1. An empty SHA-1 Git metadata view borrows only the
+    verified local object directory (including its existing alternates).
+    No remote, copied object store, config mutation or lazy fetch is needed.
+    Preserve the same bounded exact OID reports and donor delivery checks.
+    """
+    if not oids:
+        return {},[]
+    boundary=real_directory(cwd if boundary is None else boundary)
+    objects=Path(guard.run(cwd,*args,'rev-parse','--path-format=absolute','--git-path','objects',
+                           cap=4096).decode().strip()).resolve(strict=True)
+    if not objects.is_dir() or not objects.is_relative_to(boundary):
+        raise ValueError('Git inventory object directory escapes admitted boundary')
+    if guard.run(cwd,*args,'rev-parse','--show-object-format',cap=128)!=b'sha1\n':
+        raise ValueError('Git inventory requires SHA-1 object format')
     found={}
     missing=[]
-    for offset in range(0,len(oids),OBJECT_BATCH):
-        order=oids[offset:offset+OBJECT_BATCH]
-        report=guard.run(cwd,*args,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
-                         input_bytes=('\n'.join(order)+'\n').encode())
-        rows=report.decode('ascii').splitlines()
-        if len(rows)!=len(order):
-            raise ValueError('incomplete Git object report')
-        for oid,row in zip(order,rows):
-            fields=row.split()
-            if allow_missing and fields==[oid,'missing']:
-                missing.append(oid)
-            elif len(fields)==3 and fields[:2]==[oid,'blob'] and fields[2].isdigit():
-                found[oid]=int(fields[2])
-            else:
-                raise ValueError('unexpected local or retained blob report: '+oid)
-        guard.remaining()
+    with tempfile.TemporaryDirectory(prefix='andarium-object-view-') as temp:
+        view=Path(temp).resolve(strict=True)
+        guard.git(view,'init','--bare','--object-format=sha1','--template=','--quiet',str(view))
+        local=('git','--git-dir='+str(view))
+        # Empty template and no global/system config: refuse a view with
+        # unexpected inherited remote or partial clone configuration.
+        config=guard.run(view,*local,'config','--local','--name-only','--list',cap=4096).decode().splitlines()
+        if any(key.lower().startswith(('remote.','extensions.partialclone','include.','includeif.')) for key in config):
+            raise ValueError('unexpected configuration in isolated Git object view')
+        for offset in range(0,len(oids),OBJECT_BATCH):
+            order=oids[offset:offset+OBJECT_BATCH]
+            report=guard.run(view,*local,'cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)',
+                             input_bytes=('\n'.join(order)+'\n').encode(),object_directory=objects)
+            rows=report.decode('ascii').splitlines()
+            if len(rows)!=len(order):
+                raise ValueError('incomplete Git object report')
+            for oid,row in zip(order,rows):
+                fields=row.split()
+                if allow_missing and fields==[oid,'missing']:
+                    missing.append(oid)
+                elif len(fields)==3 and fields[:2]==[oid,'blob'] and fields[2].isdigit():
+                    found[oid]=int(fields[2])
+                else:
+                    raise ValueError('unexpected local or retained blob report: '+oid)
+            guard.remaining()
     return found,missing
-
 
 def required_blobs(guard,aosp,path,revision):
     """Read the exact pinned tree and identify missing local checkout blobs.
@@ -530,7 +558,7 @@ def deliver_missing_blobs(guard,aosp,donor,path,revision,remaining_bytes):
     if not objects.is_dir() or not objects.is_relative_to(control):
         raise ValueError('candidate object directory escapes Repo control')
     # Verify all missing object sizes before writing any of this project.
-    sizes,unexpected=object_report(guard,worktree,('git',),missing,allow_missing=False)
+    sizes,unexpected=object_report(guard,worktree,('git',),missing,allow_missing=False,boundary=donor)
     if unexpected or len(sizes)!=len(missing):
         raise ValueError('incomplete retained Git object inventory')
     if any(size>64*1024**2 for size in sizes.values()):

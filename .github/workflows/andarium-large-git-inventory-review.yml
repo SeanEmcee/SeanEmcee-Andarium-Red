@@ -2,7 +2,7 @@ name: Andarium Red - bounded large Git inventory review
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['tools/modal_offline_repo.py','tools/test_modal_large_git_inventory.py','.github/workflows/andarium-large-git-inventory-review.yml']
+    paths: ['tools/modal_offline_repo.py','tools/test_modal_large_git_inventory.py','tools/test_modal_promisor_inventory.py','.github/workflows/andarium-large-git-inventory-review.yml']
 permissions:
   contents: read
 concurrency:
@@ -22,8 +22,33 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code 9c8ef6179fc2eac39b206f6afdd2beff350aa999 HEAD -- scripts tests integrate_andarium.py
-          git diff --exit-code 98c70016ea68561105f7c0ef0d4ca0b67e896c4d HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json docs/modal-compact-fourth-authorization.json docs/modal-compact-fourth-activation-decision.json tools/modal_offline_kernel.py tools/modal_isolated_prepare.py tools/modal_compact_provider.py
-          test ! -e docs/modal-compact-fifth-authorization.json
-          test ! -e docs/modal-compact-fifth-activation-decision.json
+          git diff --exit-code 9112cfa2bca4cb6f45c5919ce449dcad9e7ca393 HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json docs/modal-compact-fourth-authorization.json docs/modal-compact-fourth-activation-decision.json docs/modal-compact-fifth-authorization.json docs/modal-compact-fifth-activation-decision.json tools/modal_offline_kernel.py tools/modal_isolated_prepare.py tools/modal_compact_provider.py
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
           python3 -m py_compile tools/modal_offline_repo.py tools/test_modal_large_git_inventory.py
           timeout 120s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_large_git_inventory.py
+  promisor:
+    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build exact Git 2.39.5 Debian test environment from signed packages
+        run: |
+          set -euo pipefail
+          git diff --exit-code 9112cfa2bca4cb6f45c5919ce449dcad9e7ca393 HEAD -- docs/modal-compact-fifth-activation-decision.json docs/modal-compact-fifth-authorization.json tools/modal_compact_provider.py
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          base=debian@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+          docker pull --platform linux/amd64 "$base"
+          timeout 180s docker run --name andarium-promisor-fixture --platform linux/amd64 "$base" bash -euc 'apt-get update; apt-get -y --no-install-recommends install git=1:2.39.5-0+deb12u3 python3; test "$(git --version)" = "git version 2.39.5"; dpkg-query -W git | grep -F "1:2.39.5-0+deb12u3"'
+          docker commit andarium-promisor-fixture andarium-promisor-local:test
+          mkdir "$RUNNER_TEMP/promisor-fixture"
+          docker run --rm --network none --platform linux/amd64 -v "$PWD/tools:/tools:ro" -v "$RUNNER_TEMP/promisor-fixture:/fixture" andarium-promisor-local:test python3 -B /tools/test_modal_promisor_inventory.py --create /fixture
+      - name: Reproduce exact old Git promisor failure and verify bounded read-only donor delivery
+        run: |
+          set -euo pipefail
+          timeout 90s docker run --rm --network none --platform linux/amd64 -v "$PWD/tools:/tools:ro" -v "$RUNNER_TEMP/promisor-fixture:/fixture" -v "$RUNNER_TEMP/promisor-fixture/donor:/fixture/donor:ro" andarium-promisor-local:test python3 -B /tools/test_modal_promisor_inventory.py --check /fixture
