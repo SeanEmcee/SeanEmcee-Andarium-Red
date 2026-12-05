@@ -1,0 +1,49 @@
+name: Andarium Red - full retained donor scale and confinement review
+on:
+  push:
+    branches: [review/modal-retained-git-donor-scale-20261205]
+    paths: ['.github/workflows/andarium-retained-git-donor-scale-review.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-retained-git-donor-scale-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-git-donor-scale-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify full-scale exact pinned bytes and preserve execution lock
+        run: |
+          set -euo pipefail
+          git diff --exit-code a5e2ca6f8fa4b7d160af94109bf4554d63ca359c HEAD -- scripts tests integrate_andarium.py 'docs/modal-*.json' tools/modal_compact_provider.py tools/modal_compact_launcher.py .github/workflows/andarium-compact-preparation-once.yml
+          python3 -m py_compile tools/modal_offline_repo.py tools/test_modal_retained_git_donor.py tools/test_modal_retained_git_donor_scale.py
+          python3 -B tools/test_modal_retained_git_donor_scale.py --audit
+          mkdir "$RUNNER_TEMP/retained-donor-scale"
+          timeout 50s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_retained_git_donor_scale.py --create "$RUNNER_TEMP/retained-donor-scale"
+          timeout 25s sudo unshare --mount --net --propagation private bash -euc '
+            mount --bind "$2/donor" "$2/donor"
+            mount -o remount,bind,ro "$2/donor"
+            mount --bind "$2/other" "$2/donor/prebuilts/build-tools/group-00"
+            mount -o remount,bind,ro "$2/donor/prebuilts/build-tools/group-00"
+            runuser -u "$1" -- env ANDARIUM_NESTED_MOUNT=1 python3 -B "$3" --check "$2"
+          ' -- "$(id -un)" "$RUNNER_TEMP/retained-donor-scale" "$PWD/tools/test_modal_retained_git_donor_scale.py"
+          timeout 125s sudo unshare --mount --net --propagation private bash -euc '
+            mount --bind "$2/donor" "$2/donor"
+            mount -o remount,bind,ro "$2/donor"
+            runuser -u "$1" -- python3 -B "$3" --check "$2"
+          ' -- "$(id -un)" "$RUNNER_TEMP/retained-donor-scale" "$PWD/tools/test_modal_retained_git_donor_scale.py"
+          mkdir "$RUNNER_TEMP/retained-donor-regression"
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_retained_git_donor.py --create "$RUNNER_TEMP/retained-donor-regression"
+          timeout 110s sudo unshare --mount --net --propagation private bash -euc '
+            for d in donor bad escape; do
+              mount --bind "$2/$d" "$2/$d"
+              mount -o remount,bind,ro "$2/$d"
+            done
+            runuser -u "$1" -- python3 -B "$3" --check "$2"
+          ' -- "$(id -un)" "$RUNNER_TEMP/retained-donor-regression" "$PWD/tools/test_modal_retained_git_donor.py"
