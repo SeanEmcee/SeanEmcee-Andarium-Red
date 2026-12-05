@@ -288,7 +288,7 @@ def failed_compact_diagnosis():
 
 
 
-def failed_retry_diagnosis(*,third=False,fourth=False):
+def failed_retry_diagnosis(*,third=False,fourth=False,fifth=False):
     """Authenticate consumed attempts. Read-only, no Sandbox allocation."""
     import hashlib
     import importlib.metadata
@@ -298,8 +298,8 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
     from modal.exception import NotFoundError
     from modal_authenticated_recovery import github_read, ROOT, REPO, BRANCH, META_CAP, LOG_CAP
     from modal_compact_acceptance import timestamp
-    from modal_compact_provider import REVIEWED_VOLUME_ID, verify_failed_attempt, verify_failed_attempts, verify_all_failed_attempts, compute_reserve
-    from modal_compact_completion import RETRY_GEN, THIRD_GEN, FOURTH_GEN, attempt_receipt, control
+    from modal_compact_provider import REVIEWED_VOLUME_ID, verify_failed_attempt, verify_failed_attempts, verify_all_failed_attempts, verify_four_failed_attempts, compute_reserve
+    from modal_compact_completion import RETRY_GEN, THIRD_GEN, FOURTH_GEN, FIFTH_GEN, attempt_receipt, control
     from modal_compact_topology import CompactCapacity
     from modal_existing_input_evidence import read_bounded
     from modal_checkpoint_transport import prefix
@@ -326,6 +326,14 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
         sid='sb-01M91QYV3834PRGAEQ162X11A7'
         route_id=145451228353
         generation=FOURTH_GEN
+    if fifth:
+        if third or fourth:raise ValueError('ambiguous consumed attempt selection')
+        source='9112cfa2bca4cb6f45c5919ce449dcad9e7ca393'
+        rid=47456587501
+        jid=145471523157
+        sid='sb-01M91TR5A4K9H392VGQQQEWKWG'
+        route_id=145471475492
+        generation=FIFTH_GEN
     deadline=monotonic()+100
     def get(path,cap):
         raw=github_read(ROOT+path,cap,deadline)
@@ -377,7 +385,22 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
             'ValueError: offline command report exceeded bound',
             'FINAL_AUTHENTICATED_METER_OBSERVED_USD=2.54932453 BILLED_USD=0 ATTEMPT_OBSERVED_DELTA_USD=0.38000000',
         )
+    if fifth:
+        expected=(
+            'COMPACT_PREPARATION_WRITER_ID='+sid,
+            'git version 2.39.5',
+            'ACTUAL_OFFLINE_SEALED_HOST_INSTALL_PASS bytes=167168688',
+            'ACTUAL_OFFLINE_PINNED_KERNEL_DELIVERY_PASS files=7 bytes=32445860',
+            'PINNED_GIT_INVENTORY_BEGIN path=prebuilts/build-tools',
+            'warning: lazy fetching disabled; some objects may not be available',
+            'fatal: could not fetch 0018ad1e20f62a4bb426908c9397ee1253954cd5 from promisor remote',
+            'FINAL_AUTHENTICATED_METER_OBSERVED_USD=2.83932453 BILLED_USD=0 ATTEMPT_OBSERVED_DELTA_USD=0.33000000',
+        )
     logs=get('jobs/'+str(jid)+'/logs',LOG_CAP).decode().splitlines()
+    if fifth:
+        inventory=[line.partition(' ')[2] for line in logs if line.partition(' ')[2].startswith('PINNED_GIT_BLOBS path=')]
+        if len(inventory)!=1021 or inventory[-1]!='PINNED_GIT_BLOBS path=prebuilts/bazel/common total=31 missing=0':
+            raise ValueError('fifth inventory evidence differs')
     if fourth:
         inventory=[line.partition(' ')[2] for line in logs if line.partition(' ')[2].startswith('PINNED_GIT_BLOBS path=')]
         if len(inventory)!=410 or inventory[-1]!=expected[3]:
@@ -385,14 +408,14 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
     times=[]
     for marker in expected:
         found=[timestamp(line.partition(' ')[0]) for line in logs if line.partition(' ')[2]==marker]
-        count=2 if (third or fourth) and marker==expected[-1] else 1
+        count=2 if (third or fourth or fifth) and marker==expected[-1] else 1
         if len(found)!=count or any(not start<=t<end for t in found) or found!=sorted(set(found)):
             raise ValueError('failed retry marker missing or outside step')
         times.extend(found)
     if times!=sorted(times) or len(set(times))!=len(times):
         raise ValueError('failed retry chronology differs')
     final=[timestamp(line.partition(' ')[0]) for line in logs if line.partition(' ')[2]=='FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE']
-    if len(final)!=2 or not times[-1]<final[-1]<end or any(not start<=t<end for t in final) or ((third or fourth) and not times[-2]<final[0]<times[-1]):
+    if len(final)!=2 or not times[-1]<final[-1]<end or any(not start<=t<end for t in final) or ((third or fourth or fifth) and not times[-2]<final[0]<times[-1]):
         raise ValueError('failed retry final reconciliation evidence differs')
     meta()
     if importlib.metadata.version('modal')!='1.6.4':
@@ -408,7 +431,10 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
     vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False);vol.hydrate()
     if vol.object_id!=REVIEWED_VOLUME_ID:
         raise ValueError('Volume differs')
-    if fourth:
+    if fifth:
+        verify_four_failed_attempts(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
+        print('FIRST_FOUR_FAILED_COMPACT_RECEIPTS_AND_TERMINATIONS_REVERIFIED',flush=True)
+    elif fourth:
         verify_all_failed_attempts(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
         print('FIRST_THREE_FAILED_COMPACT_RECEIPTS_AND_TERMINATIONS_REVERIFIED',flush=True)
     elif third:
@@ -425,7 +451,7 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
     plan=CompactCapacity(234881024,156873680487,536870912,10737419,16777216)
     if raw!=attempt_receipt(source,generation,8*1024**3,plan,obj['timeout'],Decimal(obj['compute_ceiling_usd'])):
         raise ValueError('failed retry receipt differs')
-    label='FOURTH' if fourth else 'THIRD' if third else 'RETRY'
+    label='FIFTH' if fifth else 'FOURTH' if fourth else 'THIRD' if third else 'RETRY'
     for name,key,cap in (('RESULT',control(generation)+'result.json',8192),('MANIFEST',prefix(generation)+'manifest.json',65536)):
         try:read_bounded(vol,key,cap)
         except (NotFoundError,FileNotFoundError):pass
@@ -439,14 +465,22 @@ def failed_retry_diagnosis(*,third=False,fourth=False):
     if any(type(v) is not Decimal or not v.is_finite() for v in (m,b)) or m<0 or b!=0:
         raise ValueError('billing safeguard rejected')
     reserve=compute_reserve(workspace.billing.rates())
-    exposure=max(m,Decimal('2.54932453' if fourth else '2.12932453' if third else '2.03932453'))+Decimal('25' if fourth else '22' if third else '19')
-    if exposure>30:
+    # A failed fifth attempt must be authenticated even when the old USD30
+    # cap blocks another launch. Report the next proposed exposure, not a
+    # new billing permission. The production cap and owner records stay
+    # unchanged; no provider mutation or new authorization is performed.
+    exposure=max(m,Decimal('2.83932453' if fifth else '2.54932453' if fourth else '2.12932453' if third else '2.03932453'))+Decimal('28' if fifth else '25' if fourth else '22' if third else '19')
+    if not fifth and exposure>30:
         raise ValueError('combined next-attempt exposure exceeds monthly cap')
+    if fifth:
+        print('EXISTING_PRODUCTION_MONTHLY_CAP_USD=30; NO_CAP_CHANGE',flush=True)
+        print('SIXTH_PROPOSED_EXPOSURE_EXCEEDS_EXISTING_CAP='+str(exposure>30).upper(),flush=True)
+        print('REVISED_OWNER_CEILING_USD=42.50; PROVIDER_CREDIT_ALLOWANCE_AND_LIMIT_NOT_VERIFIED',flush=True)
     print('FAILED_'+label+'_TERMINATED='+sid+' STATUS='+str(status),flush=True)
     print('CONSUMED_'+label+'_ATTEMPT_SHA256='+hashlib.sha256(raw).hexdigest(),flush=True)
     print('CURRENT_GROSS_USD='+str(m)+' BILLED_USD='+str(b)+'; NOT_SETTLED_INVOICE',flush=True)
-    print(('FIFTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=' if fourth else 'FOURTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=' if third else 'THIRD_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=')+str(exposure)+' COMPUTE_RESERVE_USD='+str(reserve),flush=True)
-    print(('ALL_FOUR_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if fourth else 'ALL_THREE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if third else 'BOTH_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED')+'; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+    print(('SIXTH_PROPOSED_CONSERVATIVE_EXPOSURE_USD=' if fifth else 'FIFTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=' if fourth else 'FOURTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=' if third else 'THIRD_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=')+str(exposure)+' COMPUTE_RESERVE_USD='+str(reserve),flush=True)
+    print(('ALL_FIVE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if fifth else 'ALL_FOUR_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if fourth else 'ALL_THREE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED' if third else 'BOTH_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED')+'; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
 
 
 if __name__=='__main__':
@@ -459,6 +493,8 @@ if __name__=='__main__':
         failed_retry_diagnosis(third=True)
     elif sys.argv[1:]==['--failed-fourth-diagnosis']:
         failed_retry_diagnosis(fourth=True)
+    elif sys.argv[1:]==['--failed-fifth-diagnosis']:
+        failed_retry_diagnosis(fifth=True)
     elif not sys.argv[1:]:
         inspect_only()
     else:
