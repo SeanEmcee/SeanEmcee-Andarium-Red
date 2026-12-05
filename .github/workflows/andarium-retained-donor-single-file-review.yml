@@ -1,0 +1,33 @@
+name: Andarium Red - exact single retained file review
+on:
+  push:
+    branches: [review/modal-retained-donor-single-file-20261205]
+    paths: ['.github/workflows/andarium-retained-donor-single-file-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-retained-donor-single-file-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-donor-single-file-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify minimum-scope exact donor inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 40s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN PYTHONPATH=tools python3 -B -c 'from test_modal_retained_donor_promotion import *; root=Path.cwd(); routing(root,localgit(root,"rev-parse","HEAD"))'
+          timeout 65s env PYTHONPATH=tools python3 -B -c 'from modal_retained_donor_promotion import *; historical(monotonic()+60); print(MARKERS[1],flush=True)'
+          curl --fail --silent --show-error --max-time 20 --max-filesize 2097152 --proto '=https' 'https://raw.githubusercontent.com/imxieyi/Kernarium/fbe12ee72d195f0241c4fc24090a98b259026604/android/lineage-24/metadata/base-manifest.xml' -o "$RUNNER_TEMP/target-manifest.xml"
+          curl --fail --silent --show-error --max-time 20 --max-filesize 8192 --proto '=https' 'https://android.googlesource.com/platform/prebuilts/build-tools/+/9b6c8c6a2f582a9d7817fd8275c8014959c60cc4/sysroots/aarch64-unknown-linux-musl/include/bits/ipcstat.h?format=TEXT' -o "$RUNNER_TEMP/target-blob.b64"
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_single_file.py --actual "$RUNNER_TEMP/target-manifest.xml" "$RUNNER_TEMP/target-blob.b64"
+          timeout 45s python3 -m pip download --no-deps --only-binary=:all: --retries 0 --dest "$RUNNER_TEMP" modal==1.6.4
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_single_file.py --sdk "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"

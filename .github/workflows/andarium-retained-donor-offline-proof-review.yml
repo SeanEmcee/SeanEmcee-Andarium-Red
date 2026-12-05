@@ -1,0 +1,43 @@
+name: Andarium Red - existing local donor proof and SDK retry review
+on:
+  push:
+    branches: [review/modal-retained-donor-offline-proof-20261205]
+    paths: ['.github/workflows/andarium-retained-donor-offline-proof-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-retained-donor-offline-proof-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-donor-offline-proof-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify existing local donor proof and SDK retry lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 40s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN PYTHONPATH=tools python3 -B -c 'from test_modal_retained_donor_promotion import *; root=Path.cwd(); routing(root,localgit(root,"rev-parse","HEAD"))'
+          timeout 70s env PYTHONPATH=tools python3 -B -c 'from modal_retained_donor_promotion import *; historical(monotonic()+65); print(MARKERS[1],flush=True)'
+          curl --fail --silent --show-error --max-time 20 --max-filesize 8192 --proto '=https' 'https://android.googlesource.com/platform/prebuilts/build-tools/+/9b6c8c6a2f582a9d7817fd8275c8014959c60cc4/sysroots/aarch64-unknown-linux-musl/include/bits/ipcstat.h?format=TEXT' -o "$RUNNER_TEMP/target-blob.b64"
+          mkdir "$RUNNER_TEMP/local-donor-proof"
+          timeout 35s sudo unshare --mount --net --propagation private bash -euc '
+            mount -t tmpfs -o size=16m,mode=0755 tmpfs "$2"
+            python3 -B "$3" --create "$2" "$4"
+            for d in good bad wrongsize link nested; do
+              mount --bind "$2/$d" "$2/$d"
+              mount -o remount,bind,ro "$2/$d"
+            done
+            mount --bind "$2/other" "$2/nested/prebuilts/build-tools/sysroots/aarch64-unknown-linux-musl/include/bits"
+            mount -o remount,bind,ro "$2/nested/prebuilts/build-tools/sysroots/aarch64-unknown-linux-musl/include/bits"
+            runuser -u "$1" -- env -u GH_TOKEN python3 -B "$3" --check "$2"
+          ' -- "$(id -un)" "$RUNNER_TEMP/local-donor-proof" "$PWD/tools/test_modal_retained_donor_offline_proof.py" "$RUNNER_TEMP/target-blob.b64"
+          timeout 45s python3 -m pip download --no-deps --only-binary=:all: --retries 0 --dest "$RUNNER_TEMP" modal==1.6.4
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_offline_proof.py --sdk "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"

@@ -1,0 +1,48 @@
+name: Andarium Red - independent retained target and SDK request review
+on:
+  push:
+    branches: [review/modal-retained-donor-target-20261205]
+    paths: ['.github/workflows/andarium-retained-donor-target-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-retained-donor-target-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-donor-target-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify independent donor target and inspect pinned SDK transport
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 90s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_promotion.py
+          timeout 60s env PYTHONPATH=tools python3 -B -c 'from modal_retained_donor_promotion import *; historical(monotonic()+55); print(MARKERS[2],flush=True)'
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_credit.py --local
+          timeout 60s python3 -m pip download --no-deps --only-binary=:all: --retries 0 --dest "$RUNNER_TEMP" modal==1.6.4
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_credit.py --sdk "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+          curl --fail --silent --show-error --max-time 20 --max-filesize 2097152 --proto '=https' 'https://raw.githubusercontent.com/imxieyi/Kernarium/fbe12ee72d195f0241c4fc24090a98b259026604/android/lineage-24/metadata/base-manifest.xml' -o "$RUNNER_TEMP/target-manifest.xml"
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_target.py --local "$RUNNER_TEMP/target-manifest.xml"
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_target.py --sdk "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Optional independent public upstream tree availability only
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/public-target-tree"
+          git init --bare --object-format=sha1 "$root"
+          # Only a public AOSP tree-only shallow fetch; no provider credentials,
+          # no retries, no checkout or blob request. Hard time/file bounds.
+          if (ulimit -f 16384; timeout 25s env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git -C "$root" -c protocol.version=2 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8 fetch --no-tags --depth=1 --filter=blob:none --no-recurse-submodules https://android.googlesource.com/platform/prebuilts/build-tools 9b6c8c6a2f582a9d7817fd8275c8014959c60cc4); then
+            if ! timeout 25s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_retained_donor_target.py --actual "$RUNNER_TEMP/target-manifest.xml" "$root"; then
+              echo INDEPENDENT_PUBLIC_TARGET_TREE_UNVERIFIED
+            fi
+          else
+            echo INDEPENDENT_PUBLIC_TARGET_TREE_UNAVAILABLE
+          fi
