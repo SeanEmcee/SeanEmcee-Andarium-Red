@@ -63,7 +63,7 @@ class RunEvidence:
     def __init__(self,run_id,source,workflow,names,deadline,fetch,*,branch=BRANCH):
         if type(run_id) is not int or run_id<=0 or not exact_sha(source):
             raise ValueError('exact reviewed Actions source and run required')
-        if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204','review/modal-runtime-scale-20261204','review/modal-promotion-queue-20261204'):
+        if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204','review/modal-runtime-scale-20261204','review/modal-promotion-queue-20261204','review/modal-sixth-rejected-submission-20261204'):
             raise ValueError('unreviewed evidence branch')
         self.run_id=run_id;self.source=source;self.workflow=workflow;self.branch=branch
         self.deadline=deadline;self.fetch=fetch
@@ -235,9 +235,9 @@ def inspect_acceptance(root,env):
     p=exact_pins(doc['pins'],parent)
     # Parent is the exact preparation authorization commit. No changed
     # implementation or carried-forward attestation may be accepted.
-    if git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',parent).decode().splitlines()!=['A\t'+APPROVAL]:
-        raise ValueError('acceptance parent is not the preparation authorization')
-    approval=json.loads(git(root,'show',parent+':'+APPROVAL))
+    from modal_sixth_rejected_submission import authorization_commit_path
+    selected=authorization_commit_path(root,parent)
+    approval=json.loads(git(root,'show',parent+':'+selected))
     if approval.get('generation')!=GEN or approval.get('volume_id')!=REVIEWED_VOLUME_ID or approval.get('max_seconds')!=MAX_PROVIDER_SECONDS or approval.get('max_credit_usd')!=2:
         raise ValueError('original preparation authorization differs')
     if importlib.metadata.version('modal')!='1.6.4':raise ValueError('reviewed SDK differs')

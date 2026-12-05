@@ -196,7 +196,12 @@ def route(root,env,name,*,fetch_json=None,fetch_evidence=None):
         raise ValueError('promotion checkout differs')
     git(root,'merge-base','--is-ancestor',before,source)
     from modal_promotion_queue import PROMOTED,candidate as queue_candidate,discover_queue
-    if before==PROMOTED:
+    from modal_sixth_rejected_submission import REJECTED,candidate as correction_candidate,authenticate_successor
+    if before==REJECTED:
+        from modal_compact_activation_review import github_read
+        correction_candidate(root,source)
+        authenticate_successor(source,monotonic()+40,fetch=github_read if fetch_evidence is None else fetch_evidence)
+    elif before==PROMOTED:
         queue_candidate(root,source)
         discover_queue(source,fetch_json=fetch_json,fetch_evidence=fetch_evidence)
     elif before==BASE and git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,BASE]:

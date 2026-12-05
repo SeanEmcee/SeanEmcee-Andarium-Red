@@ -2,7 +2,7 @@ name: Andarium Red - sixth corrected compact preparation once
 on:
   push:
     branches: [build/modal-android17-readiness]
-    paths: ['docs/modal-compact-sixth-authorization.json']
+    paths: ['docs/modal-compact-sixth-authorization.json','docs/modal-compact-sixth-corrected-authorization.json']
 permissions:
   contents: read
   actions: read

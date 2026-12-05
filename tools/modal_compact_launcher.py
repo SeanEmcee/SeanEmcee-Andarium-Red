@@ -56,12 +56,14 @@ def route(root,env):
     raw=root/'docs/modal-preparation-next-authorization.json'
     if raw.exists() or raw.is_symlink():
         raise ValueError('competing raw authorization present')
-    path=root/APPROVAL
+    from modal_sixth_rejected_submission import authorization_path,CORRECTION
+    selected=authorization_path(root,sha,parent,changes)
+    path=root/selected
     if not path.exists() and not path.is_symlink():
-        if any(line.split('\t')[-1]==APPROVAL for line in changes):
+        if any(line.split('\t')[-1] in (APPROVAL,CORRECTION) for line in changes):
             raise ValueError('compact authorization removed or missing')
         return 'review'
-    if changes!=('A\t'+APPROVAL,):
+    if changes!=('A\t'+selected,):
         raise ValueError('compact launch requires sole new authorization addition')
     doc,plan,source=reviewed_approval(root,env)
     if (source!=sha or doc['reviewed_source']!=parent or

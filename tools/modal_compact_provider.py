@@ -147,8 +147,17 @@ def reviewed_approval(root,env):
     """New authorization only; old raw approval cannot authorize compact."""
     check_event(env)
     root=Path(root).resolve(strict=True)
-    path=root/APPROVAL
+    # Preserve the original approval validator's input contract. Only the
+    # separate correction record requires the additional exact push proof.
     current=env.get('GITHUB_SHA','')
+    from modal_sixth_rejected_submission import authorization_path,CORRECTION
+    selected=APPROVAL
+    corrected=root/CORRECTION
+    if corrected.exists() or corrected.is_symlink():
+        from modal_writable_push_route import push_delta
+        current,push_parent,changes=push_delta(root,env)
+        selected=authorization_path(root,current,push_parent,changes)
+    path=root/selected
     if not SHA.fullmatch(current) or path.is_symlink() or not path.is_file() or path.resolve(strict=True)!=path or not 0<path.stat().st_size<=4096:
         raise ValueError('separate compact authorization missing')
     raw=path.read_bytes()
@@ -166,8 +175,8 @@ def reviewed_approval(root,env):
         return subprocess.check_output(['git','-C',str(root),*args],timeout=15)
     if (git('rev-parse','HEAD').decode().strip()!=current or
         git('rev-list','--parents','-n','1',current).decode().split()!=[current,parent] or
-        git('diff-tree','--no-commit-id','--name-status','-r',current).decode().splitlines()!=['A\t'+APPROVAL] or
-        git('show',current+':'+APPROVAL)!=raw or git('diff','--name-only','HEAD','--')):
+        git('diff-tree','--no-commit-id','--name-status','-r',current).decode().splitlines()!=['A\t'+selected] or
+        git('show',current+':'+selected)!=raw or git('diff','--name-only','HEAD','--')):
         raise ValueError('compact approval must be sole addition to reviewed source')
     fields=doc['capacity']
     if not isinstance(fields,dict) or set(fields)!={'encoded_cap','storage_used','outstanding_storage','egress_used','outstanding_egress'}:

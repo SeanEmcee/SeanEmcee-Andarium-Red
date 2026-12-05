@@ -1,0 +1,28 @@
+name: Andarium Red - exact rejected sixth authorization recovery review
+on:
+  push:
+    branches: [review/modal-sixth-rejected-submission-20261204]
+    paths: ['.github/workflows/andarium-sixth-rejected-submission-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-sixth-rejected-submission-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-sixth-rejected-submission-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test exact rejected-submission recovery and authenticate no-provider failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout 85s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_sixth_rejected_submission.py
+          timeout 45s env PYTHONPATH=tools python3 -B -c 'from modal_sixth_rejected_submission import *; verify_rejected_run(monotonic()+40); print(MARKERS[1],flush=True)'

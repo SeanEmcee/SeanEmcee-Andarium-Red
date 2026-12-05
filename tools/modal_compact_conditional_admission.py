@@ -475,16 +475,19 @@ def identity(root,env,*,fetch=None):
     root=Path(root).resolve(strict=True)
     clean(root)
     current,parent,changes=push_delta(root,env)
-    if changes!=('A\t'+APPROVAL,):
+    from modal_sixth_rejected_submission import authorization_path,CORRECTION,ACTIVATION
+    selected=authorization_path(root,current,parent,changes)
+    if changes!=('A\t'+selected,):
         raise ValueError('sole preparation authorization addition required')
+    decision_parent=ACTIVATION if selected==CORRECTION else parent
     if env.get('GITHUB_ACTOR')!=OWNER or env.get('GITHUB_TRIGGERING_ACTOR')!=OWNER:
         raise ValueError('owner-account first push required')
     event=strict_json(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     if event.get('sender',{}).get('login')!=OWNER:
         raise ValueError('owner-account push sender required')
-    d,raw=decision(root,parent)
+    d,raw=decision(root,decision_parent)
     doc,plan,source=reviewed_approval(root,env)
-    approval=git(root,'show',current+':'+APPROVAL)
+    approval=git(root,'show',current+':'+selected)
     if strict_json(approval)!=doc:
         raise ValueError('owner authorization decoding differs')
     if source!=current or doc['reviewed_source']!=parent:
@@ -500,7 +503,7 @@ def identity(root,env,*,fetch=None):
         return data
     if dispatch(root,env,fetch=owner_fetch)!=current:
         raise ValueError('preparation dispatch differs')
-    proof={'authorization_sha':current,'decision_sha':parent,
+    proof={'authorization_sha':current,'decision_sha':decision_parent,
            'candidate_sha':d['reviewed_candidate'],
            'authorization_sha256':hashlib.sha256(approval).hexdigest(),
            'decision_sha256':hashlib.sha256(raw).hexdigest(),
@@ -532,6 +535,13 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     authenticate_review(RUNTIME_REVIEW_SPEC,deadline,fetch=fetch_evidence,branch=RUNTIME_BRANCH)
     authenticate_review(ORIGINAL_REVIEW,deadline,fetch=fetch_evidence,branch=PROMOTION_BRANCH)
     authenticate_queue(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],deadline,fetch=fetch_evidence)
+    from modal_sixth_rejected_submission import ACTIVATION,authenticate_successor
+    if doc['reviewed_source']!=proof['decision_sha']:
+        if proof['decision_sha']!=ACTIVATION:raise ValueError('unexpected correction activation')
+        # The exact isolated source review authenticated the immutable
+        # rejected route, including the skipped provider job. The existing
+        # pre-claim generation-absence and five-attempt checks remain mandatory.
+        authenticate_successor(doc['reviewed_source'],deadline,fetch=fetch_evidence)
     if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
         raise ValueError('conditional admission evidence changed during review')
     fresh_window(doc,plan)
