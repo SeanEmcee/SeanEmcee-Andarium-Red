@@ -53,12 +53,12 @@ class Tests(unittest.TestCase):
             p.write_bytes(p.read_bytes()[:-4])
             with p.open('rb') as f,self.assertRaises(ValueError):scan_zstd(f,p.stat().st_size,EXPECTED,PATHS,deadline=monotonic()+5)
     def test_receipt(self):
-        r=self.scan(tar(ROWS));r.update(compressed_bytes=ARCHIVES['pack-001.tar.zst'],observed_archive_sha256='a'*64,producer_seal_verified=False)
-        sources={'pack-001.tar.zst':r,'snapshot-checkout':{'status':'partial','verified':[oid(A)]}}
+        r=self.scan(tar(ROWS));r.update(compressed_bytes=ARCHIVES['pack-001.tar.zst'],compressed_size=ARCHIVES['pack-001.tar.zst'],compressed_prefix_sha256='a'*64,observed_archive_sha256='a'*64,producer_seal_verified=False)
+        sources={'pack-001.tar.zst':r,'snapshot-checkout':{'status':'partial','verified':[oid(A)],'charged_logical_bytes':len(A)}}
         raw=compact_receipt(EXPECTED,sources);v=validate_receipt(raw,EXPECTED,sources)
         self.assertEqual(v['verified_objects'],2);self.assertEqual(v['unverified_objects'],1);self.assertEqual(v['verified_logical_bytes'],len(A)+len(L));self.assertFalse(v['provider_verified'])
         with self.assertRaises(ValueError):validate_receipt(raw.replace(b'"verified_objects":2',b'"verified_objects":3'),EXPECTED,sources)
     def test_wrong_archive_seal(self):
-        r=self.scan(tar(ROWS));r.update(compressed_bytes=ARCHIVES['pack-001.tar.zst'],observed_archive_sha256='invalid',producer_seal_verified=False)
+        r=self.scan(tar(ROWS));r.update(compressed_bytes=ARCHIVES['pack-001.tar.zst'],compressed_size=ARCHIVES['pack-001.tar.zst'],compressed_prefix_sha256='a'*64,observed_archive_sha256='invalid',producer_seal_verified=False)
         with self.assertRaises(ValueError):compact_receipt(EXPECTED,{'pack-001.tar.zst':r})
 if __name__=='__main__':unittest.main(verbosity=2)

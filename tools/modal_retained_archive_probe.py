@@ -4,7 +4,6 @@ import json
 import os
 import re
 import stat
-import subprocess
 import tarfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -125,7 +124,7 @@ def confined_archive(root,name,expected_size):
         try:
             check(directory)
             fd=os.open(name,flags|os.O_NONBLOCK,dir_fd=directory)
-            with os.fdopen(fd,'rb') as f:
+            with os.fdopen(fd,'rb',buffering=0) as f:
                 check(fd); initial=os.fstat(fd)
                 if not stat.S_ISREG(initial.st_mode) or initial.st_size!=expected_size: raise ValueError('archive size/type differs')
                 yield f
@@ -136,30 +135,22 @@ def confined_archive(root,name,expected_size):
     finally: os.close(rootfd)
 
 def scan_zstd(f,expected_size,expected,paths,*,deadline,decoded_cap=SCAN_CAP,entry_cap=ENTRY_CAP):
-    """Two bounded in-place reads: seal then decompress. External timeout mandatory."""
+    """Single bounded in-place read; full seal only after complete decoding."""
+    from modal_archive_single_pass import SinglePass
     if type(expected_size) is not int or not 0<expected_size<=max(ARCHIVES.values()): raise ValueError('compressed size cap')
-    f.seek(0);digest=hashlib.sha256();count=0
-    while count<expected_size:
-        tick(deadline); b=f.read(min(CHUNK,expected_size-count))
-        if not b: raise ValueError('truncated compressed input')
-        count+=len(b);digest.update(b)
-    if f.read(1): raise ValueError('compressed input grew')
-    f.seek(0)
-    # Limit the second compressed pass as well; no unbounded decoder input.
-    with subprocess.Popen(['head','-c',str(expected_size)],stdin=f,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as feed:
-        try:
-            with subprocess.Popen(['zstd','-d','-c','--memory=128MB','-'],stdin=feed.stdout,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
-                feed.stdout.close()
-                try:
-                    result=scan_tar(child.stdout,expected,paths,deadline=deadline,decoded_cap=decoded_cap,entry_cap=entry_cap)
-                    if result['status']=='complete':
-                        if child.wait(timeout=max(0.001,deadline-monotonic()))!=0 or feed.wait(timeout=max(0.001,deadline-monotonic()))!=0: raise ValueError('zstd integrity failure')
-                    else: child.kill();child.wait(timeout=2)
-                finally:
-                    if child.poll() is None: child.kill();child.wait(timeout=2)
-        finally:
-            if feed.poll() is None: feed.kill();feed.wait(timeout=2)
-    return result|{'compressed_bytes':count,'observed_archive_sha256':digest.hexdigest(),'producer_seal_verified':False}
+    reader=SinglePass(f,expected_size,lambda:tick(deadline))
+    try:
+        result=scan_tar(reader,expected,paths,deadline=deadline,decoded_cap=decoded_cap,entry_cap=entry_cap)
+        reader.stable()
+        complete=result['status']=='complete'
+        if complete and (reader.count!=expected_size or reader.ret!=0 or reader.input.pos!=reader.input.size or reader.decoded!=result['decoded_bytes']):
+            raise ValueError('incomplete compressed stream at tar completion')
+        if reader.decoded>decoded_cap:raise ValueError('decoded bound exceeded')
+        digest=reader.digest.hexdigest()
+        return result|{'decoded_bytes':reader.decoded,'compressed_size':expected_size,'compressed_bytes':reader.count,
+                       'compressed_prefix_sha256':digest,'observed_archive_sha256':digest if complete else None,
+                       'producer_seal_verified':False}
+    finally:reader.close()
 
 def compact_receipt(expected,results):
     if not 0<len(expected)<=2490 or any(not OID.fullmatch(k) or type(v) is not int or not 0<=v<=64*1024**2 for k,v in expected.items()): raise ValueError('invalid receipt inventory')
@@ -174,13 +165,23 @@ def compact_receipt(expected,results):
             if oid in verified: bits[i//8]|=1<<(i%8)
         rows[source]={'status':status,'bitmap':bits.hex(),'objects':len(verified),'logical_bytes':sum(expected[x] for x in verified)}
         if source in ARCHIVES:
-            seal=result['observed_archive_sha256']
-            if not re.fullmatch(r'[0-9a-f]{64}',seal) or result['compressed_bytes']!=ARCHIVES[source] or result['producer_seal_verified'] is not False:
+            seal=result['observed_archive_sha256']; prefix=result['compressed_prefix_sha256']; count=result['compressed_bytes']
+            if (not isinstance(prefix,str) or not re.fullmatch(r'[0-9a-f]{64}',prefix) or type(count) is not int or not 0<=count<=ARCHIVES[source]
+                or result['compressed_size']!=ARCHIVES[source] or result['producer_seal_verified'] is not False
+                or (status=='complete' and (count!=ARCHIVES[source] or seal!=prefix or result['reason'] is not None))
+                or (status=='partial' and (seal is not None or result['reason'] not in ('deadline','decoded-cap','entry-cap')))):
                 raise ValueError('archive receipt scope differs')
             if type(result['decoded_bytes']) is not int or not 0<=result['decoded_bytes']<=SCAN_CAP or type(result['entries']) is not int or not 0<=result['entries']<=ENTRY_CAP:
                 raise ValueError('archive receipt counters differ')
-            rows[source].update({k:result[k] for k in ('observed_archive_sha256','compressed_bytes','producer_seal_verified','decoded_bytes','entries','reason')})
-    body={'schema':1,'inventory_sha256':hashlib.sha256(('\n'.join(ids)+'\n').encode()).hexdigest(),'sources':rows,'verified_objects':len(union),'verified_logical_bytes':sum(expected[x] for x in union),'unverified_objects':len(ids)-len(union),'provider_verified':False,'live_admitted':False}
+            rows[source].update({k:result[k] for k in ('observed_archive_sha256','compressed_prefix_sha256','compressed_size','compressed_bytes','producer_seal_verified','decoded_bytes','entries','reason')})
+        else:
+            charged=result['charged_logical_bytes']
+            if status!='partial' or type(charged) is not int or not rows[source]['logical_bytes']<=charged<=1024**3:raise ValueError('snapshot receipt scope differs')
+            rows[source]['charged_logical_bytes']=charged
+    sums={k:sum(row.get(k,0) for row in rows.values()) for k in ('compressed_bytes','decoded_bytes','entries','charged_logical_bytes')}
+    if sums['compressed_bytes']>sum(ARCHIVES.values()) or sums['decoded_bytes']>SCAN_CAP or sums['entries']>ENTRY_CAP:
+        raise ValueError('aggregate archive receipt counters exceed bounds')
+    body={'schema':2,'inventory_sha256':hashlib.sha256(('\n'.join(ids)+'\n').encode()).hexdigest(),'sources':rows,'archive_compressed_bytes':sums['compressed_bytes'],'archive_decoded_bytes':sums['decoded_bytes'],'archive_entries':sums['entries'],'snapshot_charged_logical_bytes':sums['charged_logical_bytes'],'verified_objects':len(union),'verified_logical_bytes':sum(expected[x] for x in union),'unverified_objects':len(ids)-len(union),'provider_verified':False,'live_admitted':False}
     raw=(json.dumps(body,sort_keys=True,separators=(',',':'))+'\n').encode()
     if len(raw)>RECEIPT_CAP: raise ValueError('receipt size cap')
     return raw
@@ -239,24 +240,27 @@ def snapshot_checkout(root,expected,paths,*,deadline,read_cap):
     return {'status':status,'verified':sorted(verified),'charged_logical_bytes':used}
 
 
-def scan_existing_archives(root,expected,paths,layouts,*,deadline):
+def scan_existing_archives(root,expected,paths,layouts,*,deadline,compressed_cap):
     """One bounded scan of explicitly reviewed layouts; no provider launcher.
 
     Aggregate limits include all archives. A missing layout is unexamined.
     Caller must enforce process/network isolation and the external 300s cap.
-    The two compressed passes can consume up to 1,156,338,326 input bytes
-    plus EOF probes: these are not authorized provider traffic.
+    A single compressed pass reads at most 578,169,163 input bytes across
+    all three archives. These are not authorized provider traffic.
     """
     validate_expected(expected,paths)
     if not isinstance(layouts,dict) or not layouts or set(layouts)-set(ARCHIVES): raise ValueError('archive layout scope differs')
     if any(v not in ('','aosp17') for v in layouts.values()) or not 0<deadline-monotonic()<=240: raise ValueError('archive layout or local deadline differs')
-    remaining_bytes=SCAN_CAP;remaining_entries=ENTRY_CAP;results={}
+    if type(compressed_cap) is not int or not 0<=compressed_cap<=sum(ARCHIVES.values()):raise ValueError('aggregate compressed cap differs')
+    remaining_compressed=compressed_cap;remaining_bytes=SCAN_CAP;remaining_entries=ENTRY_CAP;results={}
     for name in ARCHIVES:
         if name not in layouts or remaining_bytes<=0 or remaining_entries<=0 or monotonic()>=deadline: continue
+        if ARCHIVES[name]>remaining_compressed:break # pre-admit the full file, no read on rejection
         prefix=(layouts[name]+'/' if layouts[name] else '')+'prebuilts/build-tools/'
         mapped={prefix+p:v for p,v in paths.items()}
         with confined_archive(root,name,ARCHIVES[name]) as f:
             result=scan_zstd(f,ARCHIVES[name],expected,mapped,deadline=deadline,decoded_cap=remaining_bytes,entry_cap=remaining_entries)
+        remaining_compressed-=result['compressed_bytes']
         results[name]=result;remaining_bytes-=result['decoded_bytes'];remaining_entries-=result['entries']
         if result['status']!='complete':break
     return results
