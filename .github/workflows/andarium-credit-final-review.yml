@@ -1,0 +1,35 @@
+name: Andarium Red - exact free-credit candidate review
+on:
+  push:
+    branches: [review/modal-free-credit-feasibility-20261204]
+    paths: ['.github/workflows/andarium-credit-final-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-credit-source-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-free-credit-feasibility-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test exact credit candidate admission and authenticate preserved review evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          timeout 75s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_conditional_admission.py
+          for test in test_modal_compact_activation_review.py test_modal_compact_admission_review.py test_modal_compact_snapshot.py test_modal_compact_exposure.py test_modal_compact_window_entry.py test_modal_authenticated_recovery.py test_modal_layer_recovery_eligibility.py test_modal_compact_orchestration.py; do
+            timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B "tools/$test"
+          done
+          echo 'CREDIT_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS'
+          timeout 110s python3 -B tools/modal_compact_conditional_admission.py --historical

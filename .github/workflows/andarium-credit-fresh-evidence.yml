@@ -1,0 +1,44 @@
+name: Andarium Red - fresh production credit read-only evidence
+on:
+  push:
+    branches: [review/modal-free-credit-feasibility-20261204]
+    paths: ['.github/workflows/andarium-credit-fresh-evidence.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  evidence:
+    if: github.ref == 'refs/heads/review/modal-free-credit-feasibility-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Protect exact candidate and owner records
+        run: |
+          set -euo pipefail
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          PYTHONPATH=tools python3 -B -c 'import modal_compact_conditional_admission as a; from pathlib import Path; import subprocess; a.candidate(Path.cwd(),subprocess.check_output(["git","rev-parse","HEAD"]).decode().strip())'
+      - name: Install hash-verified reviewed SDK
+        run: |
+          set -euo pipefail
+          python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP" modal==1.6.4
+          printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          python -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Authenticate existing attempts and fresh production arithmetic without allocation
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 120s python3 -B tools/modal_source_prep_admission_evidence.py --production-credit-readonly

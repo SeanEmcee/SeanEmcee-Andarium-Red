@@ -22,7 +22,7 @@ def reject(fn):
 def evidence(specs,*,bad=None):
     result={}
     for rid,jid,source,wf,step,markers in specs:
-        run={'id':rid,'head_sha':source,'head_branch':BRANCH,'event':'push','run_attempt':1,
+        run={'id':rid,'head_sha':source,'head_branch':a.CREDIT_BRANCH if wf==a.FINAL_WORKFLOW else BRANCH,'event':'push','run_attempt':1,
              'status':'completed','conclusion':'success','path':'.github/workflows/'+wf,
              'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}
         if bad==rid:run['conclusion']='failure'
@@ -33,8 +33,8 @@ def evidence(specs,*,bad=None):
         result[ROOT+'runs/'+str(rid)]=json.dumps(run).encode()
         result[ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100']=json.dumps({'total_count':1,'jobs':[job]}).encode()
         result[ROOT+'jobs/'+str(jid)+'/logs']='\n'.join('2026-12-04T21:00:0%d.123Z %s'%(i+1,m) for i,m in enumerate(markers)).encode()
-    for rid,jid,source,wf,name,steps in a.EXTRA:
-        run={'id':rid,'head_sha':source,'head_branch':BRANCH,'event':'push','run_attempt':1,
+    for rid,jid,source,wf,name,steps in (*a.EXTRA,*a.CREDIT_EXTRA):
+        run={'id':rid,'head_sha':source,'head_branch':a.CREDIT_BRANCH if rid in {v[0] for v in a.CREDIT_EXTRA} else BRANCH,'event':'push','run_attempt':1,
              'status':'completed','conclusion':'failure' if bad==rid else 'success','path':wf,
              'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}
         rows=[]; logs=[]
@@ -60,10 +60,13 @@ def main():
     a.candidate(root,candidate)
     reject(lambda:a.candidate(root,a.SIXTH_BASE))
     reject(lambda:a.candidate(root,a.FIFTH_BASE))
+    reject(lambda:a.candidate(root,a.PREVIOUS_SIXTH))
+    reject(lambda:a.candidate(root,a.CREDIT_BASE))
     # Preserve the previously qualified isolated controller and streaming
     # implementation byte-for-byte; only the compact generation constants
     # change the consumed-generation exclusion.
-    for path in ('tools/modal_isolated_prepare.py','tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
+    assert (root/'tools/modal_isolated_prepare.py').read_bytes()==l.git(root,'show',a.CREDIT_BASE+':tools/modal_isolated_prepare.py')
+    for path in ('tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
         assert (root/path).read_bytes()==l.git(root,'show',a.SIXTH_BASE+':'+path)
     reject(lambda:l.main(['--once']))
     reject(lambda:l.main(['--admission-check']))
@@ -86,17 +89,17 @@ def main():
             return {'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
                     'storage_upper_bytes':146*GIB,'egress_upper_bytes':0,
                     'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-                    'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
+                    'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
         d={'schema':1,'reviewed_candidate':candidate,'review_run_id':1111,'review_job_id':2222,
            'production_activation_approved':True,'exclusive_workspace':True,'egress_metric':EGRESS_METRIC}
-        spec=(1111,2222,candidate,a.WORKFLOW,a.STEP,a.MARKERS)
+        spec=(1111,2222,candidate,a.FINAL_WORKFLOW,a.FINAL_STEP,a.FINAL_MARKERS)
         specs=(*a.PRIOR,spec)
         checkout(candidate)
         parent=commit(a.DECISION,d)
         plan=CompactCapacity(224*1024**2,146*GIB,0,0,0)
         def approval(parent,dashboard=None):
             return {'schema':1,'reviewed_source':parent,'generation':l.GEN,'volume_id':l.REVIEWED_VOLUME_ID,
-                'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0,
+                'authorized_vm_count':1,'max_seconds':1200,'max_credit_usd':2,'out_of_pocket_limit_usd':0,
                 'capacity':vars(plan),'dashboard':dashboard if dashboard is not None else dash()}
         ep=p/'event.json'
         def setup(parent,doc,*,actor=a.OWNER,sender=a.OWNER):
@@ -105,7 +108,9 @@ def main():
             ep.write_text(json.dumps({'before':parent,'after':current,'ref':'refs/heads/'+l.BRANCH,
                     'forced':False,'deleted':False,'created':False,'sender':{'login':sender}}))
             env=os.environ.copy()|{'GITHUB_SHA':current,'GITHUB_EVENT_PATH':str(ep),'GITHUB_RUN_ID':'123456',
-                    'GITHUB_ACTOR':actor,'GITHUB_TRIGGERING_ACTOR':actor}
+                    'GITHUB_ACTOR':actor,'GITHUB_TRIGGERING_ACTOR':actor,
+                    'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':l.REPO,'GITHUB_REF':'refs/heads/'+l.BRANCH,
+                    'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
             row={'id':123456,'run_attempt':1,'head_sha':current,'head_branch':l.BRANCH,'event':'push',
                  'path':l.WORKFLOW,'status':'in_progress','repository':{'full_name':l.REPO},
                  'head_repository':{'full_name':l.REPO},'actor':{'login':a.OWNER},'triggering_actor':{'login':a.OWNER}}
@@ -139,11 +144,15 @@ def main():
         badtx.state='bound'
         reject(lambda:badtx.finish({}))
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
-        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in a.EXTRA],1111):
+        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in (*a.EXTRA,*a.CREDIT_EXTRA)],1111):
             reject(lambda:check(ev=evidence(specs,bad=rid)))
         # A successful two-job workflow must include both exact jobs, with
         # distinct job IDs and both original executable receipts.
         actual=evidence(specs)
+        for rid in (47464040993,47465131591,1111):
+            key=ROOT+'runs/'+str(rid)
+            wrong=json.loads(actual(key,1048576,0))|{'head_branch':BRANCH}
+            reject(lambda:check(ev=lambda path,cap,end:json.dumps(wrong).encode() if path==key else actual(path,cap,end)))
         key=ROOT+'runs/47448446553/jobs?filter=all&per_page=100'
         good=json.loads(actual(key,1048576,0))
         assert good['total_count']==2
@@ -197,10 +206,13 @@ def main():
             l.git(repo,'add','--',record)
             l.git(repo,'commit','--quiet','-m','Local consumed record mutation')
             reject(lambda:provider.verify_consumed_source(repo,l.git(repo,'rev-parse','HEAD').decode().strip()))
-        for change in ({'included_compute_usd':30},{'included_compute_usd':42.49},{'monthly_limit_usd':30},
-                       {'monthly_limit_usd':42.51},{'out_of_pocket_limit_usd':1},
+        for change in ({'included_compute_usd':29},{'included_compute_usd':29.99},{'monthly_limit_usd':42.5},
+                       {'monthly_limit_usd':29},{'out_of_pocket_limit_usd':1},
                        {'included_compute_usd':True},{'included_compute_usd':'42.50'}):
             _,e,f,*_=setup(parent,approval(parent,dash()|change))
+            reject(lambda:check(env=e,fetch=f))
+        for change in ({'max_seconds':1201},{'max_credit_usd':3},{'authorized_vm_count':2}):
+            _,e,f,*_=setup(parent,approval(parent)|change)
             reject(lambda:check(env=e,fetch=f))
         stale=dash()|{'observed_utc':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()}
         _,e,f,*_=setup(parent,approval(parent,stale))

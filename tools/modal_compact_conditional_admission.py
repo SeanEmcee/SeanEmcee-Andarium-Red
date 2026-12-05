@@ -8,8 +8,8 @@ import re
 from time import monotonic
 from types import SimpleNamespace
 
-from modal_compact_activation_review import authenticate_review, github_read, git
-from modal_compact_completion import EGRESS_METRIC, check_dashboard, make_window, admit
+from modal_compact_activation_review import authenticate_review, github_read, git, BRANCH
+from modal_compact_completion import EGRESS_METRIC, check_sixth_dashboard, make_window, admit
 from modal_compact_provider import APPROVAL, reviewed_approval, verify_consumed_source
 from modal_prepare_once import authorized_duration
 from modal_writable_push_route import push_delta
@@ -192,19 +192,74 @@ DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/test_modal_compact_launcher.py',
        'M\ttools/test_modal_fifth_scale.py'}
 
+# Authenticate original preparation review and exact isolated credit review.
+PREVIOUS_SIXTH='a715fbc93a111a9d6cc29b9cc024d74e74990399'
+CREDIT_BASE='da19b1b62d9f9f109db203889110d109226682f9'
+CREDIT_BRANCH='review/modal-free-credit-feasibility-20261204'
+FINAL_WORKFLOW='andarium-credit-final-review.yml'
+FINAL_STEP='Test exact credit candidate admission and authenticate preserved review evidence'
+FINAL_MARKERS=(MARKERS[0],'CREDIT_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS',MARKERS[1])
+CREDIT_DELTA=["A\t.github/workflows/andarium-credit-integration-review.yml","A\ttools/modal_compact_credit_budget.py","A\ttools/test_modal_compact_credit_budget.py","M\t.github/workflows/andarium-source-prep-admission-evidence.yml","M\ttools/modal_compact_acceptance.py","M\ttools/modal_compact_completion.py","M\ttools/modal_compact_execution.py","M\ttools/modal_compact_launcher.py","M\ttools/modal_compact_provider.py","M\ttools/modal_isolated_prepare.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_acceptance.py","M\ttools/test_modal_compact_acceptance_adapter.py","M\ttools/test_modal_compact_execution.py","M\ttools/test_modal_compact_launcher.py","M\ttools/test_modal_compact_provider.py"]
+FINAL_DELTA=["A\t.github/workflows/andarium-credit-final-review.yml","A\t.github/workflows/andarium-credit-fresh-evidence.yml","A\tdocs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md","M\ttools/modal_compact_acceptance.py","M\ttools/modal_compact_activation_review.py","M\ttools/modal_compact_conditional_admission.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_admission_review.py","M\ttools/test_modal_compact_conditional_admission.py","M\ttools/test_modal_compact_exposure.py","M\ttools/test_modal_compact_snapshot.py"]
+EXTRA=(*EXTRA,
+    (47461141501,145486707191,PREVIOUS_SIXTH,
+     '.github/workflows/andarium-compact-conditional-admission-review.yml','review',
+     ((STEP,MARKERS),
+      ('Verify revised ceiling, preserved receipts and local scale without provider access',
+       ('SIXTH_LOCAL_SCALE_AND_PERSISTENCE_PASS; NO_PROVIDER_ACCESS; NOT_ANDROID_PREPARATION',)))),)
+CREDIT_EXTRA=(
+    (47464040993,145496276314,'be3c76f2045bb2f3562934bda2dff2fb81da4f5f',
+     '.github/workflows/andarium-source-prep-admission-evidence.yml','evidence',
+     (('Preserve consumed authorization and isolate read-only diagnosis',
+       ('FREE_CREDIT_PROSPECTIVE_BOUNDARY_REGRESSION_PASS; NO_PROVIDER_ACCESS',
+        'FREE_CREDIT_ATTRIBUTION_BOUNDARY_REGRESSION_PASS; NO_PROVIDER_ACCESS',
+        'FREE_CREDIT_RESOURCE_SEPARATION_REGRESSION_PASS; ORIGINAL_GROSS_GUARD_PRESERVED')),
+      ('Read authenticated billing breakdown and exact SDK capabilities',
+       ('ALL_FIVE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES',
+        'RESOURCE_CREDIT_COMPUTE_METER_UPPER=1.17000000',
+        'RESOURCE_CREDIT_STORAGE_GROSS=1.64932453',
+        'RESOURCE_CREDIT_STORAGE_OFFSET=1.64932453',
+        'RESOURCE_CREDIT_HISTORICAL_UNATTRIBUTED_MARGIN=0.02000000',
+        'RESOURCE_CREDIT_PROSPECTIVE_COMPUTE_EXPOSURE=29.08068800',
+        'RESOURCE_CREDIT_PROSPECTIVE_COMPUTE_ARITHMETIC_PASS=True',
+        'RESOURCE_CREDIT_ORIGINAL_GROSS_GUARD_PASS=False',
+        'RESOURCE_CREDIT_LAUNCH_AUTHORIZED=False')))),
+    (47465131591,145499920835,CREDIT_BASE,
+     '.github/workflows/andarium-credit-integration-review.yml','regression',
+     (('Protect historical records and keep actual production gate locked',
+       ('ISOLATED_CANDIDATE_PRODUCTION_ANCESTRY_LOCK_PASS',)),
+      ('Execute exact free-credit and provider adapter regressions with no network',
+       ('SOURCE_CREDIT_RESERVATION_SEAL_AND_WORST_CASE_BOUNDARY_PASS',
+        'SOURCE_PROVIDER_RECHECK_AND_IMMUTABLE_RECEIPT_CONTRACT_PASS; NO_PROVIDER_ACCESS',
+        'COMPACT_AUTHORIZATION_ONLY_COMMIT_AND_ABSOLUTE_CAPS_PASS',
+        'COMPACT_ADAPTER_SCOPE_SHARED_CAP_AND_SINGLE_USE_STATE_PASS; RUNTIME_LOCK_PRESERVED',
+        'ACTUAL_SINGLE_ROOT_COMPACT_MOUNT_SETUP_PASS; LOCAL_LINUX_ONLY',
+        'SHARED_ORIGINAL_PREFLIGHT_AND_EXACT_DONOR_LAYOUT_PASS; DISPATCH_ONLY')),
+      ('Exercise guest receipt, launcher phase and independent acceptance',
+       ('EXACT_COMPACT_GUEST_SOURCE_REQUEST_RESULT_AND_DEADLINE_PASS; RUNTIME_LOCK_PRESERVED',
+        'COMPACT_LOCAL_SINGLE_CREATE_AND_DEADLINE_FAILURE_GATES_PASS',
+        'COMPACT_FINAL_DASHBOARD_ATTESTATION_AND_CONSERVATIVE_CAPS_PASS',
+        'ALL_FIVE_CONSUMED_COMPACT_GENERATIONS_REJECTED_AT_RECOVERY_BOUNDARY',
+        'COMPACT_AUTHENTICATED_PREPARATION_AND_SEPARATE_ACCEPTANCE_RECOVERY_PASS; NO_PROVIDER_ACCESS',
+        'COMPACT_READONLY_ACCEPTANCE_ADAPTER_AND_FAILURE_GATES_PASS; NO_PROVIDER_ACCESS',
+        'COMPACT_INDEPENDENT_COMPLETION_RECEIPT_TRANSACTION_PASS; FAILURE_PINS_WITHHELD; NO_PROVIDER_ACCESS',
+        'SINGLE_VOLUME_CONFIGURATION_AND_ORIGINAL_PREP_DISPATCH_PASS; RUNTIME_FIXTURES_ONLY')))),
+)
+
 def authenticate_retry_evidence(deadline,fetch):
     from modal_compact_acceptance import RunEvidence
     # Authenticate every job in a multi-job run as one exact inventory.
     # A successful kernel job cannot substitute for the sealed host job.
     groups={}
-    for spec in EXTRA:
-        groups.setdefault(spec[0],[]).append(spec)
-    for rid,specs in groups.items():
+    for branch,contracts in ((BRANCH,EXTRA),(CREDIT_BRANCH,CREDIT_EXTRA)):
+        for spec in contracts:
+            groups.setdefault((branch,spec[0]),[]).append(spec)
+    for (branch,rid),specs in groups.items():
         _,_,source,wf,_,_=specs[0]
         names={spec[4] for spec in specs}
         if len(names)!=len(specs) or any(spec[2:4]!=(source,wf) for spec in specs):
             raise ValueError('ambiguous retry prerequisite contract')
-        run=RunEvidence(rid,source,wf,names,deadline,fetch)
+        run=RunEvidence(rid,source,wf,names,deadline,fetch,branch=branch)
         for _,jid,_,_,name,steps in specs:
             if run.jobs[name]['id']!=jid:
                 raise ValueError('retry prerequisite job identity differs')
@@ -218,7 +273,7 @@ def authenticate_retry_evidence(deadline,fetch):
 def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
-def candidate(root,source):
+def previous_candidate(root,source):
     def exact_parent(commit,parent):
         return git(root,'rev-list','--parents','-n','1',commit).decode().split()==[commit,parent]
     def changes_at(commit):
@@ -232,6 +287,17 @@ def candidate(root,source):
         raise ValueError('original activation candidate contains unrelated changes')
     if changes_at(SIXTH_PROVIDER_FIX)!=['M\ttools/test_modal_compact_provider.py'] or changes_at(source)!=['M\ttools/modal_compact_conditional_admission.py']:
         raise ValueError('activation correction contains unrelated changes')
+    verify_consumed_source(root,source)
+
+def candidate(root,source):
+    previous_candidate(root,PREVIOUS_SIXTH)
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,CREDIT_BASE]:
+        raise ValueError('candidate is not the exact credit-integration successor')
+    git(root,'merge-base','--is-ancestor',PREVIOUS_SIXTH,CREDIT_BASE)
+    base_delta=git(root,'diff','--name-status','--no-renames',PREVIOUS_SIXTH,CREDIT_BASE).decode().splitlines()
+    final_delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
+    if sorted(base_delta)!=sorted(CREDIT_DELTA) or sorted(final_delta)!=sorted(FINAL_DELTA):
+        raise ValueError('credit candidate contains unreviewed paths')
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -320,7 +386,7 @@ def fresh_window(doc,plan):
     start=monotonic()
     now=datetime.now(timezone.utc)
     dash=doc['dashboard']
-    check_dashboard(dash)
+    check_sixth_dashboard(dash)
     duration=authorized_duration(dash,now)
     window=make_window(dash,now,now+timedelta(seconds=duration))
     admit(plan,window,start+duration,fresh=True)
@@ -337,8 +403,8 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     for spec in PRIOR:
         authenticate_review(spec,deadline,fetch=fetch_evidence)
     authenticate_retry_evidence(deadline,fetch_evidence)
-    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],WORKFLOW,STEP,MARKERS)
-    authenticate_review(spec,deadline,fetch=fetch_evidence)
+    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],FINAL_WORKFLOW,FINAL_STEP,FINAL_MARKERS)
+    authenticate_review(spec,deadline,fetch=fetch_evidence,branch=CREDIT_BRANCH)
     if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
         raise ValueError('conditional admission evidence changed during review')
     fresh_window(doc,plan)
@@ -361,7 +427,7 @@ def historical(root):
     candidate(root,git(root,'rev-parse','HEAD').decode().strip())
     # A passing fixture run cannot itself authorize production, nor can the
     # failed original candidate be revived by an owner decision.
-    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX):
+    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE):
         try:
             candidate(root,rejected)
         except ValueError:pass

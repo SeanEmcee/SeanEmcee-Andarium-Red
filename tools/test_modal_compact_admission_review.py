@@ -75,11 +75,15 @@ def main():
     vol=NS(object_id=p.REVIEWED_VOLUME_ID)
     modal=NS(Sandbox=NS(from_id=Mock(side_effect=lambda vm:NS(object_id=vm,poll=lambda:137))))
     read=Mock(return_value=raw)
-    with patch.object(p,'absent') as absent:
+    with patch.object(p,'absent') as absent, patch.object(p,'verify_five_failed_attempts') as five:
         p.verify_runtime_bindings(modal,vol,ro,wr,read)
         assert [c.args[0] for c in modal.Sandbox.from_id.call_args_list]==[READONLY_VM,FAILED_VM,WRITABLE_VM]
         assert [c.args[1] for c in absent.call_args_list]==[prefix(FAILED_GEN),prefix(CONSUMED_GEN),p.control(p.GEN),prefix(p.GEN)]
         read.assert_called_once_with(prefix(generation)+'manifest.json',16384)
+        five.assert_called_once_with(modal,vol,read)
+        five.side_effect=ValueError('fixture consumed attempt changed')
+        reject(lambda:p.verify_runtime_bindings(modal,vol,ro,wr,read))
+        five.side_effect=None
         reject(lambda:p.verify_runtime_bindings(modal,NS(object_id='vo-other'),ro,wr,read))
         reject(lambda:p.verify_runtime_bindings(modal,vol,ro,wr|{'generation':p.GEN},read))
         reject(lambda:p.verify_runtime_bindings(modal,vol,ro,wr|{'wire_quota_verified':True},read))

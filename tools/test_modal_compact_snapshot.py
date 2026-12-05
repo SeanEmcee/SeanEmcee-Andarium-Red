@@ -7,6 +7,9 @@ from pathlib import Path
 from decimal import Decimal,ROUND_CEILING
 import subprocess
 from time import monotonic
+from datetime import datetime,timedelta,timezone
+from test_modal_compact_credit_budget import RATE,proof
+from modal_compact_completion import make_window
 from types import SimpleNamespace as NS
 from unittest.mock import Mock,patch
 
@@ -42,9 +45,16 @@ def mount_regression(plan):
     budget=PhaseBudget(90,20,90)
     def invoke(fn,oid):
         tx=p.CompactTransaction.__new__(p.CompactTransaction)
-        tx.state='bound';tx.deadline=monotonic()+1200;tx.writer_id='sb-fixture'
+        tx.state='bound';tx.deadline=monotonic()+1500;tx.writer_id='sb-fixture'
+        tx.verify_activation=Mock();tx.writer_deadline=monotonic()+1200
+        now=datetime.now(timezone.utc)
+        tx.writer_expires_utc=(now+timedelta(seconds=1200)).isoformat()
         tx.source_root=Path('/fixture');tx.source='d'*40;tx.plan=plan;tx.evidence={}
-        tx.duration=1200;tx.estimate=Decimal('1.33603200')
+        dash={'workspace':'seanemcee','observed_utc':now.isoformat(),'storage_upper_bytes':plan.storage_used,
+              'egress_upper_bytes':plan.egress_used,'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
+              'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+        tx.evidence=make_window(dash,now,now+timedelta(seconds=1600));tx.credit_budget=proof(tx.evidence)
+        tx.duration=1600;tx.estimate=RATE
         tx.check_spending=Mock();tx.reconcile=Mock();tx.terminated=Mock(return_value=True)
         tx.finish=Mock(return_value={'fixture':'pins'})
         writer=NS(object_id=tx.writer_id,poll=Mock(return_value=None),mount_image=Mock(),terminate=Mock())

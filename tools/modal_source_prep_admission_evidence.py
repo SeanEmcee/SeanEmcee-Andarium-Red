@@ -677,6 +677,51 @@ def charge_attribution_diagnosis():
     print('OBJECT_HOUR_REPORT_NOT_PER_SANDBOX_FINAL_SETTLEMENT; NO_RESERVATION_RELEASE_OR_LAUNCH_AUTHORITY',flush=True)
 
 
+def production_credit_readonly():
+    """Read-only actual new budget arithmetic. No fabricated dashboard seal."""
+    import modal
+    from datetime import datetime,timezone
+    from modal_prepare_once import verify_idle
+    from modal_compact_credit_budget import observation,compute_reserve as new_reserve,enforce
+    from modal_vm_qualification import VOLUME
+    failed_retry_diagnosis(fifth=True)
+    w=modal.Workspace.from_context();w.hydrate()
+    if w.name!='seanemcee':raise ValueError('workspace differs')
+    verify_idle()
+    if list(modal.Sandbox.list()):raise ValueError('active Sandbox inventory')
+    if [x.name for x in modal.Environment.objects.list()]!=['main'] or [x.name for x in modal.Volume.objects.list(environment_name='main')]!=[VOLUME]:
+        raise ValueError('workspace scope differs')
+    summary=w.billing.summary(cycle='2026-12')
+    obs=observation(summary);rates=w.billing.rates();reserve=new_reserve(rates)
+    exposure=enforce(obs,obs,reserve,prospective=True)
+    print('PRODUCTION_CREDIT_COMPUTE_METER_UPPER='+obs['compute_upper'],flush=True)
+    print('PRODUCTION_CREDIT_GROSS_USD='+obs['gross']+' BILLED_USD='+obs['billed'],flush=True)
+    print('PRODUCTION_CREDIT_RESERVE_USD='+str(reserve),flush=True)
+    print('PRODUCTION_CREDIT_MAXIMUM_EXPOSURE_USD='+str(exposure),flush=True)
+    numeric_fields('PRODUCTION_CREDIT_RESOURCE_USD',summary.metered_cost_breakdown)
+    numeric_fields('PRODUCTION_CREDIT_ADJUSTMENT_USD',summary.adjustments)
+    raw=subprocess.check_output(['modal','billing','summary','--for','2026-12','--json'],timeout=30)
+    if not 0<len(raw)<=262144:raise ValueError('billing response outside bound')
+    data=json.loads(raw,parse_float=Decimal)
+    fields=[]
+    def walk(v,path=()):
+        if len(path)>8:raise ValueError('billing response nested too deeply')
+        if isinstance(v,dict):
+            for key,item in v.items():
+                if isinstance(key,str) and re.fullmatch(r'[A-Za-z0-9_. /()-]{1,100}',key):
+                    walk(item,path+(key,))
+        elif type(v) in (int,Decimal) and Decimal(v).is_finite():
+            key='/'.join(path)
+            if re.search(r'allowance|credit|storage|egress|spend|limit|usage|bytes',key,re.I):
+                fields.append((key,v))
+    walk(data)
+    for key,value in sorted(fields):print('PRODUCTION_CREDIT_BILLING_NUMERIC_FIELD '+key+'='+str(value),flush=True)
+    verify_idle()
+    if list(modal.Sandbox.list()):raise ValueError('workspace no longer idle')
+    print('PRODUCTION_CREDIT_OBSERVED_UTC='+datetime.now(timezone.utc).isoformat(),flush=True)
+    print('PRODUCTION_CREDIT_ARITHMETIC_PASS; NO_ALLOCATION_OR_PROVIDER_WRITES',flush=True)
+    print('FRESH_OWNER_DASHBOARD_CAPACITY_AND_EXCLUSIVE_AUTHORIZATION_REQUIRED; NO_LAUNCH_AUTHORITY',flush=True)
+
 def free_credit_diagnosis():
     from datetime import datetime,timezone
     meter,rates=failed_retry_diagnosis(fifth=True)
@@ -710,6 +755,8 @@ if __name__=='__main__':
         test_resource_credit_projection()
     elif sys.argv[1:]==['--charge-attribution-diagnosis']:
         charge_attribution_diagnosis()
+    elif sys.argv[1:]==['--production-credit-readonly']:
+        production_credit_readonly()
     elif not sys.argv[1:]:
         inspect_only()
     else:

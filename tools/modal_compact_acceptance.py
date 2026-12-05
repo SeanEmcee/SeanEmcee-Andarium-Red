@@ -60,10 +60,12 @@ def timestamp(s):
 
 
 class RunEvidence:
-    def __init__(self,run_id,source,workflow,names,deadline,fetch):
+    def __init__(self,run_id,source,workflow,names,deadline,fetch,*,branch=BRANCH):
         if type(run_id) is not int or run_id<=0 or not exact_sha(source):
             raise ValueError('exact reviewed Actions source and run required')
-        self.run_id=run_id;self.source=source;self.workflow=workflow
+        if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204'):
+            raise ValueError('unreviewed evidence branch')
+        self.run_id=run_id;self.source=source;self.workflow=workflow;self.branch=branch
         self.deadline=deadline;self.fetch=fetch
         self.meta()
         rows=json.loads(self.get('runs/'+str(run_id)+'/jobs?filter=all&per_page=100',META_CAP))
@@ -89,7 +91,7 @@ class RunEvidence:
     def meta(self):
         v=json.loads(self.get('runs/'+str(self.run_id),META_CAP))
         expected={'id':self.run_id,'head_sha':self.source,'path':self.workflow,
-                  'head_branch':BRANCH,'event':'push','run_attempt':1,
+                  'head_branch':self.branch,'event':'push','run_attempt':1,
                   'status':'completed','conclusion':'success'}
         if any(v.get(k)!=val for k,val in expected.items()) or v.get('repository',{}).get('full_name')!=REPO or v.get('head_repository',{}).get('full_name')!=REPO:
             raise ValueError('not exact successful first-push workflow')

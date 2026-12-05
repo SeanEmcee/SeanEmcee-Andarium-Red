@@ -79,7 +79,9 @@ def stamp(value):
         raise ValueError('missing UTC evidence timestamp')
     return datetime.fromisoformat(value[:-1]+'+00:00')
 
-def authenticate_review(spec,deadline,*,fetch=github_read):
+def authenticate_review(spec,deadline,*,fetch=github_read,branch=BRANCH):
+    if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204'):
+        raise ValueError('unreviewed source review branch')
     rid,jid,source,workflow,step_name,markers=spec
     def get(path,cap):
         raw=fetch(ROOT+path,cap,deadline)
@@ -88,7 +90,7 @@ def authenticate_review(spec,deadline,*,fetch=github_read):
         return raw
     def metadata():
         data=json.loads(get('runs/'+str(rid),META_CAP))
-        expected={'id':rid,'head_sha':source,'head_branch':BRANCH,'event':'push',
+        expected={'id':rid,'head_sha':source,'head_branch':branch,'event':'push',
                   'run_attempt':1,'status':'completed','conclusion':'success',
                   'path':'.github/workflows/'+workflow}
         if any(data.get(k)!=v for k,v in expected.items()) or any(
