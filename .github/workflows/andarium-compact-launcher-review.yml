@@ -25,8 +25,9 @@ jobs:
           git diff --exit-code c2db9b895742f740f0a4b8e6e550a5e4f269b5d5 HEAD -- docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json
           git diff --exit-code c1664a16376a14c59c067bc361ba7a4f66ae0f99 HEAD -- docs/modal-compact-third-authorization.json docs/modal-compact-third-activation-decision.json
           git diff --exit-code 98c70016ea68561105f7c0ef0d4ca0b67e896c4d HEAD -- docs/modal-compact-fourth-authorization.json docs/modal-compact-fourth-activation-decision.json
-          test ! -e docs/modal-compact-fifth-authorization.json
-          test ! -e docs/modal-compact-fifth-activation-decision.json
+          git diff --exit-code 9112cfa2bca4cb6f45c5919ce449dcad9e7ca393 HEAD -- docs/modal-compact-fifth-authorization.json docs/modal-compact-fifth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
           git diff --exit-code e94e6fbae1ea523571ede427d2355dd4ab328a44 HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json
           test ! -e docs/modal-preparation-next-authorization.json
           python3 -m py_compile tools/modal_compact_launcher.py tools/test_modal_compact_launcher.py

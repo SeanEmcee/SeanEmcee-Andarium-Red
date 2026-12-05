@@ -28,7 +28,7 @@ jobs:
           timeout 45s python3 -B tools/test_modal_compact_acceptance.py
           timeout 45s env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_execution as t; t.command_protocol()'
           timeout 120s python3 -B tools/modal_compact_conditional_admission.py --historical
-      - name: Measure large unique Git inventory and full logical layer persistence without provider access
+      - name: Verify revised ceiling, preserved receipts and local scale without provider access
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail

@@ -14,7 +14,8 @@ import re
 from modal_authenticated_recovery import (REPO,BRANCH,ROOT,LOG_CAP,META_CAP,
     github_read,remaining)
 from modal_compact_provider import GEN,APPROVAL,REVIEWED_VOLUME_ID
-from modal_compact_completion import (EGRESS_METRIC,check_dashboard,window_dashboard,
+from modal_compact_completion import (EGRESS_METRIC,check_sixth_dashboard,window_dashboard,
+    SIXTH_MONTHLY_CEILING,SIXTH_COMBINED_RESERVE,SIXTH_GROSS_FLOOR,
     utc,control)
 from modal_compact_topology import CompactCapacity,STORAGE_CEILING,EGRESS_CEILING
 from modal_checkpoint_transport import SHA,prefix
@@ -24,7 +25,7 @@ from modal_isolated_prepare import verify_recovery_receipts
 
 PREPARATION='.github/workflows/andarium-compact-preparation-once.yml'
 ACCEPTANCE='.github/workflows/andarium-compact-acceptance.yml'
-ATTESTATION='docs/modal-compact-fifth-final-dashboard.json'
+ATTESTATION='docs/modal-compact-sixth-final-dashboard.json'
 COMPACT_CAP=224*MIB
 PINS_KEYS={'source','generation','attempt_sha256','result_sha256'}
 SCOPE_KEYS={'source','generation','volume_id','writer_id','capacity','window',
@@ -129,10 +130,11 @@ def preparation(run_id,source,ident,seal,size,read,deadline,*,fetch=github_read)
     if plan.encoded_cap>COMPACT_CAP or not times[0]<=completed<=times[1]+timedelta(seconds=1):
         raise ValueError('compact completion capacity or clock differs')
     dash,expires=window_dashboard(scope['window'],completed)
+    check_sixth_dashboard(dash)
     if plan.storage_used!=dash['storage_upper_bytes'] or plan.egress_used!=dash['egress_upper_bytes'] or times[0]<utc(scope['window']['admitted_utc']) or completed>=expires:
         raise ValueError('compact admitted window differs')
     initial=number(scope['initial_meter_usd']);reserve=number(scope['compute_reserve_usd'])
-    if not 0<reserve<=Decimal('1.5') or max(initial,Decimal('2.54932453'))+Decimal(25)>30:
+    if not 0<reserve<=Decimal('1.5') or max(initial,SIXTH_GROSS_FLOOR)+SIXTH_COMBINED_RESERVE>SIXTH_MONTHLY_CEILING:
         raise ValueError('invalid admitted spending')
     evidence={'source':source,'attempt_sha256':pins['attempt_sha256'],'result_sha256':pins['result_sha256']}
     for key,cap in (('attempt',4096),('result',8192)):
@@ -154,7 +156,7 @@ def final_dashboard(doc,scope,plan,pins,run_id,finished,now):
     if type(doc['schema']) is not int or doc['schema']!=1 or type(doc['preparation_run_id']) is not int or doc['preparation_run_id']!=run_id or doc['pins']!=pins or doc['volume_id']!=REVIEWED_VOLUME_ID or doc['egress_metric']!=EGRESS_METRIC or doc['exclusive_workspace'] is not True:
         raise ValueError('dashboard acceptance identity differs')
     dash=doc['dashboard']
-    observed=check_dashboard(dash)
+    observed=check_sixth_dashboard(dash)
     if not finished<=observed<=now<=observed+timedelta(minutes=15):
         raise ValueError('final dashboard must be fresh and post-preparation')
     # Observations are upper bounds; prevent optimistic accounting with
@@ -202,7 +204,7 @@ def inspect_acceptance(root,env):
     from modal_compact_launcher import HISTORICAL,CONSUMED
     from modal_prepare_once import verify_idle
     from modal_vm_qualification import inspect_provider,VOLUME
-    from modal_compact_provider import check_compact_reservation,compute_reserve,verify_consumed_source,verify_four_failed_attempts
+    from modal_compact_provider import check_compact_reservation,compute_reserve,verify_consumed_source,verify_five_failed_attempts
     from modal_existing_input_evidence import read_bounded
     from time import monotonic
     import importlib.metadata
@@ -231,7 +233,7 @@ def inspect_acceptance(root,env):
     inspect_provider(modal);verify_idle()
     vol=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False);vol.hydrate()
     if vol.object_id!=REVIEWED_VOLUME_ID:raise ValueError('Volume differs')
-    verify_four_failed_attempts(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
+    verify_five_failed_attempts(modal,vol,lambda key,cap:read_bounded(vol,key,cap))
     # Read exactly the candidate's immutable result and manifest, no large
     # payload transfer. The original run proved full independent readback.
     raw=read_bounded(vol,control(GEN)+'result.json',8192)

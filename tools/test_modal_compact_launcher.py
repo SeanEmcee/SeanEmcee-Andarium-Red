@@ -24,7 +24,7 @@ def dashboard():
     return {'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
             'storage_upper_bytes':146*GIB,'egress_upper_bytes':0,
             'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-            'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+            'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
 
 def routes():
     root=Path(__file__).resolve().parent.parent

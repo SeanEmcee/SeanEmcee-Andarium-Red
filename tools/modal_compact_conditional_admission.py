@@ -16,7 +16,7 @@ from modal_writable_push_route import push_delta
 
 BASE='ee67b5c89048eec2336b6a4be4bc7e68be23999d'
 OWNER='SeanEmcee'
-DECISION='docs/modal-compact-fifth-activation-decision.json'
+DECISION='docs/modal-compact-sixth-activation-decision.json'
 WORKFLOW='andarium-compact-conditional-admission-review.yml'
 STEP='Test conditional admission and authenticate prior review evidence'
 MARKERS=('COMPACT_CONDITIONAL_ADMISSION_GATES_PASS; NO_PROVIDER_ACCESS',
@@ -129,6 +129,33 @@ EXTRA=(*EXTRA,
         'FIFTH_ATTEMPT_CONSERVATIVE_EXPOSURE_USD=27.54932453 COMPUTE_RESERVE_USD=1.33603200',
         'ALL_FOUR_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
 )
+SIXTH_BASE='de04d697605f98e67e3c82a3c71f16dafe1c7281'
+PRIOR=(*PRIOR,(47455154981,145466625577,'bf193d7e5d6d6cedf7bc22f0830049544cbd2c81',WORKFLOW,STEP,MARKERS))
+EXTRA=(*EXTRA,
+    (47458994932,145479549505,'d809a46b178e232095df07bd5740a5f22772b982',
+     '.github/workflows/andarium-large-git-inventory-review.yml','review',
+     (('Reproduce oversized actual Git tree and verify bounded offline inventory',
+       ('ACTUAL_LARGE_PINNED_TREE_REPORT_PASS bytes=9400000 records=40000 unique=4097',
+        'ACTUAL_TREE_STREAM_BOUNDS_MISSING_OBJECT_AND_DEADLINE_PASS; NO_PROVIDER_ACCESS')),)),
+    (47458994932,145479549087,'d809a46b178e232095df07bd5740a5f22772b982',
+     '.github/workflows/andarium-large-git-inventory-review.yml','promisor',
+     (('Reproduce exact old Git promisor failure and verify bounded read-only donor delivery',
+       ('ACTUAL_LEGACY_PROMISOR_BATCH_FAILURE_REPRODUCED git=2.39.5 exit=128',
+        'RETAINED_GIT_BLOB_DELIVERY_PASS path=prebuilts/build-tools objects=1 bytes=32',
+        'ACTUAL_LEGACY_PROMISOR_LOCAL_DONOR_DELIVERY_PASS; NO_PROVIDER_ACCESS')),)),
+    (47459586965,145481542604,SIXTH_BASE,
+     '.github/workflows/andarium-source-prep-admission-evidence.yml','evidence',
+     (('Read authenticated billing breakdown and exact SDK capabilities',
+       ('FIRST_FOUR_FAILED_COMPACT_RECEIPTS_AND_TERMINATIONS_REVERIFIED',
+        'FAILED_FIFTH_RESULT_ABSENT','FAILED_FIFTH_MANIFEST_ABSENT',
+        'EXISTING_PRODUCTION_MONTHLY_CAP_USD=30; NO_CAP_CHANGE',
+        'SIXTH_PROPOSED_EXPOSURE_EXCEEDS_EXISTING_CAP=TRUE',
+        'REVISED_OWNER_CEILING_USD=42.50; PROVIDER_CREDIT_ALLOWANCE_AND_LIMIT_NOT_VERIFIED',
+        'FAILED_FIFTH_TERMINATED=sb-01M91TR5A4K9H392VGQQQEWKWG STATUS=137',
+        'CONSUMED_FIFTH_ATTEMPT_SHA256=c9ff7307ab562f8834452c3ae558b741d067bc48c65a02fadc17796f0781f999',
+        'SIXTH_PROPOSED_CONSERVATIVE_EXPOSURE_USD=30.83932453 COMPUTE_RESERVE_USD=1.33603200',
+        'ALL_FIVE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES')),)),
+)
 DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/modal_compact_provider.py',
        'M\ttools/modal_compact_execution.py',
@@ -148,7 +175,8 @@ DELTA={'M\ttools/modal_compact_completion.py',
        'M\ttools/test_modal_compact_provider.py',
        'M\ttools/test_modal_compact_acceptance_adapter.py',
        'M\ttools/test_modal_compact_acceptance.py',
-       'A\ttools/test_modal_fifth_scale.py'}
+       'M\ttools/test_modal_compact_launcher.py',
+       'M\ttools/test_modal_fifth_scale.py'}
 
 def authenticate_retry_evidence(deadline,fetch):
     from modal_compact_acceptance import RunEvidence
@@ -176,24 +204,12 @@ def authenticate_retry_evidence(deadline,fetch):
 def sha(value):
     return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{40}',value) is not None
 
-SCALE_REVIEW_BASE='5393c205a575a3a81444f8b9f1bbf293c32c1902'
-SCALE_REVIEW_DELTA={'M\ttools/modal_compact_conditional_admission.py',
-                    'M\ttools/test_modal_compact_conditional_admission.py',
-                    'M\t.github/workflows/andarium-compact-conditional-admission-review.yml',
-                    'M\tdocs/MODAL_ANDROID17_READINESS_HANDOFF.md'}
-
 def candidate(root,source):
-    # The first fifth-source review hit a GitHub HTTP 503 before local
-    # scale testing. It cannot authorize execution. Admit only the exact
-    # reviewed successor; retain the full original integration delta.
-    def exact_delta(commit,parent,expected):
-        if not sha(commit) or git(root,'rev-list','--parents','-n','1',commit).decode().split()!=[commit,parent]:
-            raise ValueError('activation candidate is not the exact reviewed successor')
-        changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',commit).decode().splitlines()
-        if set(changes)!=expected or len(changes)!=len(expected):
-            raise ValueError('activation candidate contains unrelated changes')
-    exact_delta(SCALE_REVIEW_BASE,FIFTH_BASE,DELTA)
-    exact_delta(source,SCALE_REVIEW_BASE,SCALE_REVIEW_DELTA)
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,SIXTH_BASE]:
+        raise ValueError('activation candidate is not the exact reviewed successor')
+    changes=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
+    if set(changes)!=DELTA or len(changes)!=len(DELTA):
+        raise ValueError('activation candidate contains unrelated changes')
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -213,7 +229,7 @@ def strict_json(raw):
 def clean(root):
     if git(root,'status','--porcelain','--untracked-files=all'):
         raise ValueError('conditional admission checkout is not clean')
-    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json','docs/modal-compact-fourth-final-dashboard.json','docs/modal-compact-fifth-final-dashboard.json'):
+    for name in ('docs/modal-preparation-next-authorization.json','docs/modal-compact-final-dashboard.json','docs/modal-compact-retry-final-dashboard.json','docs/modal-compact-third-final-dashboard.json','docs/modal-compact-fourth-final-dashboard.json','docs/modal-compact-fifth-final-dashboard.json','docs/modal-compact-sixth-final-dashboard.json'):
         path=root/name
         if path.exists() or path.is_symlink():
             raise ValueError('competing authorization or premature acceptance')

@@ -25,7 +25,11 @@ RETRY_GEN='layer-compact-dedup-20261204-preparation-retry-once'
 THIRD_GEN='layer-compact-dedup-20261204-preparation-third-once'
 FOURTH_GEN='layer-compact-dedup-20261204-preparation-fourth-once'
 FIFTH_GEN='layer-compact-dedup-20261204-preparation-fifth-once'
-FAILED_COMPACT_GENERATIONS=(CONSUMED_GEN, RETRY_GEN, THIRD_GEN, FOURTH_GEN)
+SIXTH_GEN='layer-compact-dedup-20261204-preparation-sixth-once'
+FAILED_COMPACT_GENERATIONS=(CONSUMED_GEN, RETRY_GEN, THIRD_GEN, FOURTH_GEN, FIFTH_GEN)
+SIXTH_MONTHLY_CEILING=Decimal('42.50')
+SIXTH_COMBINED_RESERVE=Decimal('28')
+SIXTH_GROSS_FLOOR=Decimal('2.83932453')
 CONTROL_BYTES=4096+8192
 FORMAT='ANDLAYER-C1'
 
@@ -66,10 +70,26 @@ def check_dashboard(dashboard):
     if (dashboard['storage_allowance_bytes']!=TIB or dashboard['egress_allowance_bytes']!=TIB or
         dashboard['storage_upper_bytes']+TOTAL_CAP+GIB>TIB or dashboard['egress_upper_bytes']+TOTAL_CAP+GIB>TIB):
         raise ValueError('included capacity unavailable')
-    for k,v in (('included_compute_usd',30),('monthly_limit_usd',30),('out_of_pocket_limit_usd',0)):
-        if type(dashboard[k]) is not int or dashboard[k]!=v:
-            raise ValueError('dashboard spending differs')
+    # Historical sealed windows remain valid. A revised limit alone does
+    # not prove eligible credit coverage. The sixth contract must also
+    # invoke check_sixth_dashboard before accepting any provider action.
+    credit,limit,spend=(dashboard[k] for k in ('included_compute_usd','monthly_limit_usd','out_of_pocket_limit_usd'))
+    if type(spend) is not int or spend!=0:
+        raise ValueError('dashboard spending differs')
+    historical=type(credit) is int and type(limit) is int and credit==limit==30
+    revised=(type(credit) in (int,float) and type(limit) is float and
+             limit==float(SIXTH_MONTHLY_CEILING) and
+             Decimal(str(credit)).is_finite() and Decimal(str(credit))>=SIXTH_MONTHLY_CEILING)
+    if not (historical or revised):
+        raise ValueError('dashboard spending differs')
     return utc(dashboard['observed_utc'])
+
+
+def check_sixth_dashboard(dashboard):
+    observed=check_dashboard(dashboard)
+    if dashboard['monthly_limit_usd']!=float(SIXTH_MONTHLY_CEILING):
+        raise ValueError('sixth attempt requires confirmed revised limit and eligible credit coverage')
+    return observed
 
 
 def make_window(dashboard,now,expires):

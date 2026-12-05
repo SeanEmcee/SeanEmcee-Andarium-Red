@@ -58,13 +58,13 @@ def main():
     root=Path(__file__).resolve().parent.parent
     candidate=l.git(root,'rev-parse','HEAD').decode().strip()
     a.candidate(root,candidate)
-    reject(lambda:a.candidate(root,a.SCALE_REVIEW_BASE))
+    reject(lambda:a.candidate(root,a.SIXTH_BASE))
     reject(lambda:a.candidate(root,a.FIFTH_BASE))
     # Preserve the previously qualified isolated controller and streaming
     # implementation byte-for-byte; only the compact generation constants
     # change the consumed-generation exclusion.
     for path in ('tools/modal_isolated_prepare.py','tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
-        assert (root/path).read_bytes()==l.git(root,'show',a.FIFTH_BASE+':'+path)
+        assert (root/path).read_bytes()==l.git(root,'show',a.SIXTH_BASE+':'+path)
     reject(lambda:l.main(['--once']))
     reject(lambda:l.main(['--admission-check']))
     class NoProvider:
@@ -86,7 +86,7 @@ def main():
             return {'workspace':'seanemcee','observed_utc':datetime.now(timezone.utc).isoformat(),
                     'storage_upper_bytes':146*GIB,'egress_upper_bytes':0,
                     'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-                    'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+                    'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
         d={'schema':1,'reviewed_candidate':candidate,'review_run_id':1111,'review_job_id':2222,
            'production_activation_approved':True,'exclusive_workspace':True,'egress_metric':EGRESS_METRIC}
         spec=(1111,2222,candidate,a.WORKFLOW,a.STEP,a.MARKERS)
@@ -191,12 +191,17 @@ def main():
         for generation in FAILED_COMPACT_GENERATIONS:
             _,e,f,*_=setup(parent,approval(parent)|{'generation':generation})
             reject(lambda:check(env=e,fetch=f))
-        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS,*provider.THIRD_FAILED_RECORDS,*provider.FOURTH_FAILED_RECORDS):
+        for record in (*provider.FAILED_RECORDS,*provider.SECOND_FAILED_RECORDS,*provider.THIRD_FAILED_RECORDS,*provider.FOURTH_FAILED_RECORDS,*provider.FIFTH_FAILED_RECORDS):
             checkout(candidate)
             (repo/record).write_text('{}')
             l.git(repo,'add','--',record)
             l.git(repo,'commit','--quiet','-m','Local consumed record mutation')
             reject(lambda:provider.verify_consumed_source(repo,l.git(repo,'rev-parse','HEAD').decode().strip()))
+        for change in ({'included_compute_usd':30},{'included_compute_usd':42.49},{'monthly_limit_usd':30},
+                       {'monthly_limit_usd':42.51},{'out_of_pocket_limit_usd':1},
+                       {'included_compute_usd':True},{'included_compute_usd':'42.50'}):
+            _,e,f,*_=setup(parent,approval(parent,dash()|change))
+            reject(lambda:check(env=e,fetch=f))
         stale=dash()|{'observed_utc':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()}
         _,e,f,*_=setup(parent,approval(parent,stale))
         reject(lambda:check(env=e,fetch=f))

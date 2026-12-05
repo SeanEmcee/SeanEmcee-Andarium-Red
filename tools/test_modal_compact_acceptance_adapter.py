@@ -32,7 +32,7 @@ def main():
     dashboard={'workspace':'seanemcee','observed_utc':admitted.isoformat(),
         'storage_upper_bytes':plan.storage_used,'egress_upper_bytes':0,
         'storage_allowance_bytes':1024*a.GIB,'egress_allowance_bytes':1024*a.GIB,
-        'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+        'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
     with tempfile.TemporaryDirectory(prefix='andarium-accept-local-') as td:
         temp=Path(td);repo=temp/'repo'
         subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(root),str(repo)],check=True,timeout=20)
@@ -82,7 +82,7 @@ def main():
             stack.enter_context(patch.object(original,'verify_idle'))
             stack.enter_context(patch.object(provider,'compute_reserve',return_value=rate))
             spending=stack.enter_context(patch.object(provider,'check_compact_reservation'))
-            failed=stack.enter_context(patch.object(provider,'verify_four_failed_attempts'))
+            failed=stack.enter_context(patch.object(provider,'verify_five_failed_attempts'))
             prep=stack.enter_context(patch.object(a,'preparation',return_value=(evidence,scope,plan,finished)))
             reader=stack.enter_context(patch.object(retained,'read_bounded',side_effect=read))
             emit=stack.enter_context(patch('builtins.print'))

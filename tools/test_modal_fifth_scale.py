@@ -10,7 +10,7 @@ from modal_offline_repo import Guard,required_blobs,MAX_REPORT
 from modal_changed_layer import allocate,hash_image,GIB,MIB
 from modal_compact_topology import CompactCapacity
 from modal_checkpoint_transport import PINS,ScopedMountStore,prefix
-from modal_compact_completion import FIFTH_GEN,FAILED_COMPACT_GENERATIONS
+from modal_compact_completion import SIXTH_GEN,FAILED_COMPACT_GENERATIONS
 from modal_isolated_prepare import KERNEL_SHA
 from modal_compact_layer import capture,verify,recover
 
@@ -48,7 +48,7 @@ def large_unique():
 class Reader:
     def __init__(self,root):self.root=root
     def read(self,path):
-        assert path.startswith(prefix(FIFTH_GEN))
+        assert path.startswith(prefix(SIXTH_GEN))
         with (self.root/path.rsplit('/',1)[-1]).open('rb') as f:
             while block:=f.read(MIB):yield block
 
@@ -56,7 +56,7 @@ def full_layer():
     size=8*GIB
     cap=224*MIB
     plan=CompactCapacity(cap,146*GIB,0,0,0).validate()
-    assert FIFTH_GEN not in FAILED_COMPACT_GENERATIONS
+    assert SIXTH_GEN not in FAILED_COMPACT_GENERATIONS
     with tempfile.TemporaryDirectory(prefix='andarium-full-layer-') as td:
         root=Path(td).resolve()
         store=root/'store';store.mkdir()
@@ -74,22 +74,22 @@ def full_layer():
         ident=PINS|{'phase':'source-prepared','prepared_source_sha256':digest,
                     'kernel_sha256':KERNEL_SHA,'toolchain_sha256':'b'*64}
         start=monotonic()
-        with ScopedMountStore(store,FIFTH_GEN,plan.remote_bytes) as writer:
-            seal,count=capture(writer,FIFTH_GEN,ident,image,size,cap,plan.remote_bytes,start+120,scratch=scratch)
+        with ScopedMountStore(store,SIXTH_GEN,plan.remote_bytes) as writer:
+            seal,count=capture(writer,SIXTH_GEN,ident,image,size,cap,plan.remote_bytes,start+120,scratch=scratch)
         assert 0<count<=cap
         print('ACTUAL_8GIB_LOCAL_COMPACT_CAPTURE_PASS encoded_bytes=%d elapsed_seconds=%.3f'%(count,monotonic()-start),flush=True)
         # Separate reader after writer closure; local filesystem only.
         start=monotonic()
-        assert verify(Reader(store),FIFTH_GEN,ident,seal,size,cap,start+180)==count
+        assert verify(Reader(store),SIXTH_GEN,ident,seal,size,cap,start+180)==count
         print('ACTUAL_8GIB_LOCAL_INDEPENDENT_VERIFY_PASS elapsed_seconds=%.3f'%(monotonic()-start),flush=True)
         # Reclaim only disposable fixture space before allocating restore.
         image.unlink()
         start=monotonic()
         restored=root/'restored.ext4'
-        assert recover(Reader(store),FIFTH_GEN,ident,seal,restored,size,cap,start+180,expected_count=count)==count
+        assert recover(Reader(store),SIXTH_GEN,ident,seal,restored,size,cap,start+180,expected_count=count)==count
         print('ACTUAL_8GIB_LOCAL_RESTORE_PASS elapsed_seconds=%.3f'%(monotonic()-start),flush=True)
 
 if __name__=='__main__':
     large_unique()
     full_layer()
-    print('FIFTH_LOCAL_SCALE_AND_PERSISTENCE_PASS; NO_PROVIDER_ACCESS; NOT_ANDROID_PREPARATION',flush=True)
+    print('SIXTH_LOCAL_SCALE_AND_PERSISTENCE_PASS; NO_PROVIDER_ACCESS; NOT_ANDROID_PREPARATION',flush=True)

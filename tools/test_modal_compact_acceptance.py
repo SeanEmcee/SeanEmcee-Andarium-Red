@@ -33,7 +33,7 @@ def reject(fn):
 def dash(at,storage=146*a.GIB,egress=0):
     return {'workspace':'seanemcee','observed_utc':at.isoformat(),'storage_upper_bytes':storage,
         'egress_upper_bytes':egress,'storage_allowance_bytes':1024*a.GIB,'egress_allowance_bytes':1024*a.GIB,
-        'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+        'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
 
 def stamp(t):return t.isoformat().replace('+00:00','Z')
 def row(t,name,value=None):
@@ -72,7 +72,9 @@ def main():
         {'dashboard':dash(T)},{'dashboard':dash(observed,150*a.GIB,0)},
         {'dashboard':dash(observed,146*a.GIB,a.GIB)},
         {'dashboard':dash(observed,145*a.GIB,0)},
-        {'dashboard':dash(observed)|{'out_of_pocket_limit_usd':1}}):
+        {'dashboard':dash(observed)|{'out_of_pocket_limit_usd':1}},
+        {'dashboard':dash(observed)|{'included_compute_usd':30}},
+        {'dashboard':dash(observed)|{'included_compute_usd':30,'monthly_limit_usd':30}}):
         reject(lambda change=change:a.acceptance_pins(101,ACCEPT,ev,scope,PLAN,finished,final|change,now))
     reject(lambda:a.acceptance_pins(101,ACCEPT,ev,scope,PLAN,finished,final,observed+timedelta(minutes=16)))
     reject(lambda:a.acceptance_pins(101,ACCEPT,ev,scope,PLAN,finished,final,observed-timedelta(seconds=1)))
@@ -120,7 +122,7 @@ def main():
     except ValueError as exc:
         assert str(exc)=='unreviewed compact recovery generation',str(exc)
     else:raise AssertionError('unknown compact generation fell through to legacy recovery')
-    print('ALL_FOUR_CONSUMED_COMPACT_GENERATIONS_REJECTED_AT_RECOVERY_BOUNDARY',flush=True)
+    print('ALL_FIVE_CONSUMED_COMPACT_GENERATIONS_REJECTED_AT_RECOVERY_BOUNDARY',flush=True)
     for change in ({'run_attempt':2},{'conclusion':'failure'},{'path':auth.WORKFLOW}):
         reject(lambda change=change:invoke({'runs/101':encode(meta|change)}))
         reject(lambda change=change:invoke({'runs/102':encode(accmeta|change)}))

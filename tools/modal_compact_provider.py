@@ -32,10 +32,11 @@ from modal_isolated_prepare import ROOT_SEAL
 from modal_qualification_admission import ROOT_IMAGE
 import hashlib
 
-from modal_compact_completion import CONSUMED_GEN, RETRY_GEN, THIRD_GEN, FOURTH_GEN, FIFTH_GEN
+from modal_compact_completion import (CONSUMED_GEN, RETRY_GEN, THIRD_GEN, FOURTH_GEN, FIFTH_GEN, SIXTH_GEN,
+    SIXTH_MONTHLY_CEILING, SIXTH_COMBINED_RESERVE, SIXTH_GROSS_FLOOR, check_sixth_dashboard)
 
-APPROVAL='docs/modal-compact-fifth-authorization.json'
-GEN=FIFTH_GEN
+APPROVAL='docs/modal-compact-sixth-authorization.json'
+GEN=SIXTH_GEN
 FAILED_SOURCE='e94e6fbae1ea523571ede427d2355dd4ab328a44'
 FAILED_VM='sb-01M91JG2G3JEJ19EA63KX1JDVD'
 FAILED_ATTEMPT_SHA='60b3e59528f019269f5b869c2700731ddefcb9b939b2e088374d22ce81b65e33'
@@ -52,7 +53,11 @@ FOURTH_FAILED_SOURCE='98c70016ea68561105f7c0ef0d4ca0b67e896c4d'
 FOURTH_FAILED_VM='sb-01M91QYV3834PRGAEQ162X11A7'
 FOURTH_FAILED_ATTEMPT_SHA='8b8e5c687d272d6f3e449f078f3140492fb866f227958b68aac717907106bb63'
 FOURTH_FAILED_RECORDS=('docs/modal-compact-fourth-authorization.json','docs/modal-compact-fourth-activation-decision.json')
-FAILED_OWNER_RECORDS=((FAILED_SOURCE,FAILED_RECORDS),(SECOND_FAILED_SOURCE,SECOND_FAILED_RECORDS),(THIRD_FAILED_SOURCE,THIRD_FAILED_RECORDS),(FOURTH_FAILED_SOURCE,FOURTH_FAILED_RECORDS))
+FIFTH_FAILED_SOURCE='9112cfa2bca4cb6f45c5919ce449dcad9e7ca393'
+FIFTH_FAILED_VM='sb-01M91TR5A4K9H392VGQQQEWKWG'
+FIFTH_FAILED_ATTEMPT_SHA='c9ff7307ab562f8834452c3ae558b741d067bc48c65a02fadc17796f0781f999'
+FIFTH_FAILED_RECORDS=('docs/modal-compact-fifth-authorization.json','docs/modal-compact-fifth-activation-decision.json')
+FAILED_OWNER_RECORDS=((FAILED_SOURCE,FAILED_RECORDS),(SECOND_FAILED_SOURCE,SECOND_FAILED_RECORDS),(THIRD_FAILED_SOURCE,THIRD_FAILED_RECORDS),(FOURTH_FAILED_SOURCE,FOURTH_FAILED_RECORDS),(FIFTH_FAILED_SOURCE,FIFTH_FAILED_RECORDS))
 
 def verify_consumed_source(root,source):
     def git(*args):
@@ -121,6 +126,19 @@ def verify_four_failed_attempts(modal,volume,read):
     absent(volume,prefix(FOURTH_GEN)+'manifest.json')
 
 
+def verify_five_failed_attempts(modal,volume,read):
+    verify_four_failed_attempts(modal,volume,read)
+    handle=modal.Sandbox.from_id(FIFTH_FAILED_VM)
+    status=handle.poll()
+    if handle.object_id!=FIFTH_FAILED_VM or type(status) is not int or status!=137:
+        raise ValueError('fifth failed compact writer termination differs')
+    raw=read(control(FIFTH_GEN)+'attempt.json',4096)
+    if not isinstance(raw,bytes) or not 0<len(raw)<=4096 or hashlib.sha256(raw).hexdigest()!=FIFTH_FAILED_ATTEMPT_SHA:
+        raise ValueError('fifth consumed compact attempt receipt seal differs')
+    absent(volume,control(FIFTH_GEN)+'result.json')
+    absent(volume,prefix(FIFTH_GEN)+'manifest.json')
+
+
 SHA=re.compile(r'[0-9a-f]{40}')
 
 def reviewed_approval(root,env):
@@ -153,6 +171,7 @@ def reviewed_approval(root,env):
     if not isinstance(fields,dict) or set(fields)!={'encoded_cap','storage_used','outstanding_storage','egress_used','outstanding_egress'}:
         raise ValueError('explicit compact capacity evidence missing')
     plan=CompactCapacity(**fields).validate()
+    check_sixth_dashboard(doc['dashboard'])
     return doc,plan,current
 
 
@@ -224,13 +243,13 @@ def compute_reserve(rates):
 # USD1 runtime qualifications. The routing-only failure allocated nothing.
 # Keep the entire new USD3 allowance reserved rather than crediting elapsed
 # time or assuming the zero observed deltas are settled invoices.
-PRIOR_COMPACT_EXPOSURE=Decimal('22') # includes all four entire consumed USD3 attempts
+PRIOR_COMPACT_EXPOSURE=Decimal('25') # includes all five entire consumed USD3 attempts
 COMPACT_ATTEMPT_CREDIT=Decimal('3')
 
 
 def check_compact_reservation(workspace,initial,reserved):
     current=check_reservation(workspace,initial,reserved)
-    if max(current,Decimal('2.54932453'))+PRIOR_COMPACT_EXPOSURE+COMPACT_ATTEMPT_CREDIT>Decimal('30'):
+    if PRIOR_COMPACT_EXPOSURE+COMPACT_ATTEMPT_CREDIT!=SIXTH_COMBINED_RESERVE or max(current,SIXTH_GROSS_FLOOR)+SIXTH_COMBINED_RESERVE>SIXTH_MONTHLY_CEILING:
         raise ValueError('compact monthly exposure including consumed qualifications exceeds cap')
     return current
 
@@ -291,7 +310,7 @@ def verify_runtime_bindings(modal,volume,readonly,writable,read):
     absent(volume,prefix(GEN))
     raw=read(prefix(writable['generation'])+'manifest.json',16384)
     verify_retained_manifest(raw,writable)
-    verify_four_failed_attempts(modal,volume,read)
+    verify_five_failed_attempts(modal,volume,read)
 
 
 def require_runtime_qualification(root=None,env=None):
@@ -423,7 +442,7 @@ class CompactTransaction:
                 raise ValueError('retained root receipt differs')
             verify_prior_attempts(self.retained_read,
                 lambda vm:self.modal.Sandbox.from_id(vm).poll())
-            verify_four_failed_attempts(self.modal,self.volume,self.retained_read)
+            verify_five_failed_attempts(self.modal,self.volume,self.retained_read)
             absent(self.volume,control(GEN));absent(self.volume,prefix(GEN))
             raw=attempt_receipt(self.source,GEN,8*GIB,self.plan,self.duration,self.estimate)
             self.check_spending()

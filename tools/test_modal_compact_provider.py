@@ -103,7 +103,7 @@ def adapter():
     now=datetime.now(timezone.utc)
     dash={'workspace':'seanemcee','observed_utc':now.isoformat(),'storage_upper_bytes':PLAN.storage_used,
           'egress_upper_bytes':PLAN.egress_used,'storage_allowance_bytes':1024*GIB,'egress_allowance_bytes':1024*GIB,
-          'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
+          'included_compute_usd':42.5,'monthly_limit_usd':42.5,'out_of_pocket_limit_usd':0}
     tx.evidence=make_window(dash,now,now+timedelta(seconds=180))
     tx.control_budget=provider.ControlBudget()
     tx.check_spending=Mock();tx.reconcile.reset_mock();tx.verify_activation=Mock()
@@ -115,7 +115,7 @@ def adapter():
     tx.modal=sdk
     with ExitStack() as stack:
         for k,v in {'require_runtime_qualification':Mock(),'verify_idle':Mock(),'pins':Mock(),
-            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_four_failed_attempts':Mock(),'absent':Mock(),
+            'verify_receipts':Mock(),'verify_prior_attempts':Mock(),'verify_five_failed_attempts':Mock(),'absent':Mock(),
             'ROOT_SEAL':hashlib.sha256(root).hexdigest()}.items():
             stack.enter_context(patch.object(provider,k,v))
         with patch('modal_compact_launcher.validate_time',return_value=1100):
@@ -211,11 +211,32 @@ def adapter():
         fourth_vm.object_id=provider.FOURTH_FAILED_VM
         missing.side_effect=[None]*6+[FileExistsError('unexpected fourth result')]
         reject(lambda:provider.verify_four_failed_attempts(fake,vol,read_four),FileExistsError)
-    with patch.object(provider,'check_reservation',return_value=Decimal('5')):
-        assert provider.check_compact_reservation(None,None,None)==Decimal('5')
-    with patch.object(provider,'check_reservation',return_value=Decimal('5.00000001')):
+    fifth=b'fifth immutable failed attempt fixture'
+    fifth_vm=NS(object_id=provider.FIFTH_FAILED_VM,poll=Mock(return_value=137))
+    fake.Sandbox.from_id.side_effect=lambda value:{
+        provider.FAILED_VM:terminal,provider.SECOND_FAILED_VM:other,
+        provider.THIRD_FAILED_VM:last,provider.FOURTH_FAILED_VM:fourth_vm,
+        provider.FIFTH_FAILED_VM:fifth_vm}[value]
+    def read_five(key,cap):
+        if key==provider.control(provider.FIFTH_GEN)+'attempt.json':return fifth
+        return read_four(key,cap)
+    with patch.object(provider,'FAILED_ATTEMPT_SHA',hashlib.sha256(raw).hexdigest()),patch.object(provider,'SECOND_FAILED_ATTEMPT_SHA',hashlib.sha256(second).hexdigest()),patch.object(provider,'THIRD_FAILED_ATTEMPT_SHA',hashlib.sha256(third).hexdigest()),patch.object(provider,'FOURTH_FAILED_ATTEMPT_SHA',hashlib.sha256(fourth).hexdigest()),patch.object(provider,'FIFTH_FAILED_ATTEMPT_SHA',hashlib.sha256(fifth).hexdigest()),patch.object(provider,'absent') as missing:
+        provider.verify_five_failed_attempts(fake,vol,read_five)
+        assert missing.call_count==10
+        reject(lambda:provider.verify_five_failed_attempts(fake,vol,read_four))
+        fifth_vm.poll.return_value=None
+        reject(lambda:provider.verify_five_failed_attempts(fake,vol,read_five))
+        fifth_vm.poll.return_value=137
+        fifth_vm.object_id='wrong'
+        reject(lambda:provider.verify_five_failed_attempts(fake,vol,read_five))
+        fifth_vm.object_id=provider.FIFTH_FAILED_VM
+        missing.side_effect=[None]*8+[FileExistsError('unexpected fifth result')]
+        reject(lambda:provider.verify_five_failed_attempts(fake,vol,read_five),FileExistsError)
+    with patch.object(provider,'check_reservation',return_value=Decimal('14.50')):
+        assert provider.check_compact_reservation(None,None,None)==Decimal('14.50')
+    with patch.object(provider,'check_reservation',return_value=Decimal('14.50000001')):
         reject(lambda:provider.check_compact_reservation(None,None,None))
-    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==25
+    assert provider.PRIOR_COMPACT_EXPOSURE+provider.COMPACT_ATTEMPT_CREDIT==28
     print('COMPACT_ADAPTER_SCOPE_SHARED_CAP_AND_SINGLE_USE_STATE_PASS; RUNTIME_LOCK_PRESERVED',flush=True)
 
 def mount_setup():
