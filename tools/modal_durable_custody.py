@@ -101,6 +101,66 @@ def exchange(site, root, mode, phase, known, deadline, lock_fd, caps):
             proc.wait(timeout=1); proc.stdout.close(); proc.stdin.close()
 
 
+def journal_state(root, intent, caps):
+    """Validate recorded phase lineage before trusting custody or measurements.
+
+    These are local consistency checks, not authenticated provider evidence.
+    An incomplete phase remains consumed; no retry is authorized by this scan.
+    """
+    known = None
+    results = {}
+    attempts = set()
+
+    def valid_id(value):
+        return type(value) is str and re.fullmatch('sb-[A-Za-z0-9]+', value) is not None
+
+    def adopt(value):
+        nonlocal known
+        if not valid_id(value) or (known is not None and known != value):
+            raise ValueError('resource identity drift')
+        known = value
+
+    for phase in ACTIVE:
+        attempt = root/(phase+'-attempt.json')
+        result = root/(phase+'-result.json')
+        if attempt.exists():
+            if read(attempt) != {'intent':intent, 'known_id':known}:
+                raise ValueError('phase attempt identity drift')
+            attempts.add(phase)
+        elif result.exists():
+            raise ValueError('receipt lacks attempt')
+        if phase == 'termination' and (root/'cleanup-id.json').exists():
+            if phase not in attempts:
+                raise ValueError('cleanup identity lacks consumed termination')
+            custody = read(root/'cleanup-id.json')
+            if type(custody) is not dict or set(custody) != {'id','name'} or custody['name'] != intent['name']:
+                raise ValueError('cleanup identity drift')
+            adopt(custody['id'])
+        if not result.exists():
+            continue
+        r = read(result)
+        if (type(r) is not dict or set(r) != {'phase','id','terminal','error','trace','observed_plus_allowances'}
+            or r['phase'] != phase or type(r['terminal']) is not bool or type(r['trace']) is not list
+            or (r['error'] is not None and (type(r['error']) is not str or not r['error']))
+            or (r['id'] is not None and not valid_id(r['id']))
+            or (r['error'] is None and r['id'] is None)
+            or (r['terminal'] and (r['error'] is not None or phase == 'create_readiness'))):
+            raise ValueError('invalid phase receipt')
+        n = r['observed_plus_allowances']
+        if type(n) is not int or not UNCERTAINTY+READY_ALLOWANCE <= n <= MANAGEMENT+caps[phase]:
+            raise ValueError('invalid phase measurement')
+        if r['id'] is not None and known is not None and r['id'] != known:
+            raise ValueError('receipt resource identity drift')
+        if r['error'] is None:
+            if phase == 'termination' and not (root/'cleanup-id.json').exists():
+                raise ValueError('termination receipt lacks persisted custody')
+            adopt(r['id'])
+        results[phase] = r
+    if sum(r['observed_plus_allowances'] for r in results.values()) > INSPECTION:
+        raise ValueError('combined observed reservation exceeded')
+    return known, results, attempts
+
+
 def recover(site, root, mode, lock_fd, caps, plan):
     intent = read(root/'intent.json')
     if (set(intent) != {'name','app','app_id','environment'} or intent['app'] != APP or
@@ -117,34 +177,18 @@ def recover(site, root, mode, lock_fd, caps, plan):
         deadlines[1]-deadlines[0] != 12 or deadlines[2]-deadlines[1] != 10 or
         deadlines[2] > time.monotonic()+45):
         raise ValueError('original deadline partition differs')
-    for phase in ACTIVE:
-        attempt = root/(phase+'-attempt.json'); result = root/(phase+'-result.json')
-        if result.exists() and not attempt.exists(): raise ValueError('receipt lacks attempt')
-        if attempt.exists() and read(attempt).get('intent') != intent: raise ValueError('phase intent drift')
-        if result.exists() and read(result).get('phase') != phase: raise ValueError('phase receipt drift')
-    known = None
-    for path in (root/'create_readiness-result.json',root/'cleanup-id.json'):
-        if path.exists():
-            r = read(path)
-            if path.name == 'cleanup-id.json' and r['name'] != intent['name']: raise ValueError('custody identity drift')
-            if r.get('id') and not r.get('error'):
-                if known is not None and known != r['id']: raise ValueError('resource identity drift')
-                known = r['id']
+    known, results, attempts = journal_state(root,intent,caps)
     errors = [read(root/'creation-error.json')['error']] if (root/'creation-error.json').exists() else []
     for phase,key in (('termination','termination_end'),('reconciliation','end')):
-        if (root/(phase+'-attempt.json')).exists(): continue
+        # Never move backwards after reconciliation has been consumed, even
+        # when termination expired or failed before its marker was published.
+        if phase in attempts or (phase == 'termination' and 'reconciliation' in attempts):
+            continue
         try:
-            r = exchange(site,root,mode,phase,known,plan[key],lock_fd,caps)
-            if r.get('id') and not r.get('error'):
-                if known is not None and known != r['id']: raise ValueError('resource identity drift')
-                known = r['id']
+            exchange(site,root,mode,phase,known,plan[key],lock_fd,caps)
         except Exception as exc: errors.append(type(exc).__name__+': '+str(exc))
-        if (root/'cleanup-id.json').exists():
-            custody = read(root/'cleanup-id.json')
-            if custody['name'] != intent['name'] or (known is not None and known != custody['id']):
-                raise ValueError('cleanup identity drift')
-            known = custody['id']
-    results = {p:read(root/(p+'-result.json')) for p in ACTIVE if (root/(p+'-result.json')).exists()}
+        # Validate newly published records before using them for another phase.
+        known, results, attempts = journal_state(root,intent,caps)
     terminal = results.get('reconciliation',{})
     complete = len(results)==3
     return {'fixture_terminal_evidence':bool(known and terminal.get('id')==known and terminal.get('terminal') and not terminal.get('error')),
