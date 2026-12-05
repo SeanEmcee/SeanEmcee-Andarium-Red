@@ -1,7 +1,7 @@
-name: Andarium Red - source preparation read-only admission evidence
+name: Andarium Red - isolated free-credit feasibility evidence
 on:
   push:
-    branches: [build/modal-android17-readiness]
+    branches: [review/modal-free-credit-feasibility-20261204]
     paths: ['.github/workflows/andarium-source-prep-admission-evidence.yml']
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   evidence:
-    if: github.ref == 'refs/heads/build/modal-android17-readiness' && github.run_attempt == 1
+    if: github.ref == 'refs/heads/review/modal-free-credit-feasibility-20261204' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -25,8 +25,9 @@ jobs:
       - name: Preserve consumed authorization and isolate read-only diagnosis
         run: |
           set -euo pipefail
-          git diff --exit-code d809a46b178e232095df07bd5740a5f22772b982 HEAD -- . ':!tools/modal_source_prep_admission_evidence.py' ':!.github/workflows/andarium-source-prep-admission-evidence.yml' ':!docs/MODAL_ANDROID17_READINESS_HANDOFF.md'
+          git diff --exit-code a715fbc93a111a9d6cc29b9cc024d74e74990399 HEAD -- . ':!tools/modal_source_prep_admission_evidence.py' ':!.github/workflows/andarium-source-prep-admission-evidence.yml'
           python3 -m py_compile tools/modal_source_prep_admission_evidence.py
+          timeout 30s python3 -B tools/modal_source_prep_admission_evidence.py --test-free-credit-projection
           git diff --exit-code c2db9b895742f740f0a4b8e6e550a5e4f269b5d5 HEAD -- docs/modal-compact-next-authorization.json docs/modal-compact-activation-decision.json docs/modal-compact-retry-authorization.json docs/modal-compact-retry-activation-decision.json
           test ! -e docs/modal-compact-final-dashboard.json
           test ! -e docs/modal-compact-retry-final-dashboard.json
@@ -50,4 +51,4 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           MODAL_ENVIRONMENT: main
           GH_TOKEN: ${{ github.token }}
-        run: timeout 120s python3 -B tools/modal_source_prep_admission_evidence.py --failed-fifth-diagnosis
+        run: timeout 120s python3 -B tools/modal_source_prep_admission_evidence.py --free-credit-sixth-diagnosis
