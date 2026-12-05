@@ -1,0 +1,29 @@
+name: Andarium Red - exact retained donor routing and inspection review
+on:
+  push:
+    branches: [review/modal-retained-donor-routing-20261205]
+    paths: ['.github/workflows/andarium-retained-donor-routing-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-retained-donor-routing-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-retained-donor-routing-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Qualify donor source routing and bounded read-only inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B -c 'import ast,pathlib; [ast.parse(pathlib.Path("tools",p).read_text()) for p in ("modal_retained_donor_promotion.py","modal_retained_donor_inspection.py","test_modal_retained_donor_promotion.py","modal_promotion_guard.py")]'
+          timeout 90s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -u GH_TOKEN python3 -B tools/test_modal_retained_donor_promotion.py
+          timeout 45s env PYTHONPATH=tools python3 -B -c 'from modal_retained_donor_promotion import *; historical(monotonic()+40); print(MARKERS[2],flush=True)'
