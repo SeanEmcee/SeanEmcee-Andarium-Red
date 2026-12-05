@@ -1,0 +1,20 @@
+name: Andarium Red - selective pack offline research
+on:
+  push:
+    branches: [review/modal-upstream-selective-pack-20261205]
+    paths: ['.github/workflows/andarium-upstream-selective-pack-review.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-upstream-selective-pack-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test bounded selective compressed representation without network
+        run: |
+          set -euo pipefail
+          timeout 90s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_upstream_selective_pack.py
