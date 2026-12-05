@@ -35,6 +35,10 @@ jobs:
           python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP" modal==1.6.4
           printf '%s  %s\n' '1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d' "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
           python -m pip install "$RUNNER_TEMP/modal-1.6.4-py3-none-any.whl"
+      - name: Verify pinned SDK source and exact rate mapping without credentials
+        run: |
+          set -euo pipefail
+          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONPATH=tools PATH="$PATH" python -B -c 'import test_modal_compact_credit_budget as t; t.pinned_sdk_contract()'
       - name: Authenticate existing attempts and fresh production arithmetic without allocation
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}

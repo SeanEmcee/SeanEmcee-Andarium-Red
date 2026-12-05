@@ -199,6 +199,8 @@ CREDIT_BRANCH='review/modal-free-credit-feasibility-20261204'
 FINAL_WORKFLOW='andarium-credit-final-review.yml'
 FINAL_STEP='Test exact credit candidate admission and authenticate preserved review evidence'
 FINAL_MARKERS=(MARKERS[0],'CREDIT_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS',MARKERS[1])
+FAILED_CREDIT_REVIEW='0cc2408f954ba4d1092654ab7c1aab5523e85dd6'
+CORRECTION_DELTA=["M\t.github/workflows/andarium-credit-final-review.yml","M\t.github/workflows/andarium-credit-fresh-evidence.yml","M\t.github/workflows/andarium-credit-integration-review.yml","M\tdocs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md","M\ttools/modal_compact_conditional_admission.py","M\ttools/modal_compact_credit_budget.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_conditional_admission.py","M\ttools/test_modal_compact_credit_budget.py","M\ttools/test_modal_compact_orchestration.py"]
 CREDIT_DELTA=["A\t.github/workflows/andarium-credit-integration-review.yml","A\ttools/modal_compact_credit_budget.py","A\ttools/test_modal_compact_credit_budget.py","M\t.github/workflows/andarium-source-prep-admission-evidence.yml","M\ttools/modal_compact_acceptance.py","M\ttools/modal_compact_completion.py","M\ttools/modal_compact_execution.py","M\ttools/modal_compact_launcher.py","M\ttools/modal_compact_provider.py","M\ttools/modal_isolated_prepare.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_acceptance.py","M\ttools/test_modal_compact_acceptance_adapter.py","M\ttools/test_modal_compact_execution.py","M\ttools/test_modal_compact_launcher.py","M\ttools/test_modal_compact_provider.py"]
 FINAL_DELTA=["A\t.github/workflows/andarium-credit-final-review.yml","A\t.github/workflows/andarium-credit-fresh-evidence.yml","A\tdocs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md","M\ttools/modal_compact_acceptance.py","M\ttools/modal_compact_activation_review.py","M\ttools/modal_compact_conditional_admission.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_admission_review.py","M\ttools/test_modal_compact_conditional_admission.py","M\ttools/test_modal_compact_exposure.py","M\ttools/test_modal_compact_snapshot.py"]
 EXTRA=(*EXTRA,
@@ -291,12 +293,15 @@ def previous_candidate(root,source):
 
 def candidate(root,source):
     previous_candidate(root,PREVIOUS_SIXTH)
-    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,CREDIT_BASE]:
-        raise ValueError('candidate is not the exact credit-integration successor')
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,FAILED_CREDIT_REVIEW]:
+        raise ValueError('candidate is not the exact rate and cleanup correction successor')
+    if git(root,'rev-list','--parents','-n','1',FAILED_CREDIT_REVIEW).decode().split()!=[FAILED_CREDIT_REVIEW,CREDIT_BASE]:
+        raise ValueError('failed review ancestry differs')
     git(root,'merge-base','--is-ancestor',PREVIOUS_SIXTH,CREDIT_BASE)
     base_delta=git(root,'diff','--name-status','--no-renames',PREVIOUS_SIXTH,CREDIT_BASE).decode().splitlines()
-    final_delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
-    if sorted(base_delta)!=sorted(CREDIT_DELTA) or sorted(final_delta)!=sorted(FINAL_DELTA):
+    final_delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',FAILED_CREDIT_REVIEW).decode().splitlines()
+    correction_delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
+    if sorted(base_delta)!=sorted(CREDIT_DELTA) or sorted(final_delta)!=sorted(FINAL_DELTA) or sorted(correction_delta)!=sorted(CORRECTION_DELTA):
         raise ValueError('credit candidate contains unreviewed paths')
     verify_consumed_source(root,source)
 
@@ -427,7 +432,7 @@ def historical(root):
     candidate(root,git(root,'rev-parse','HEAD').decode().strip())
     # A passing fixture run cannot itself authorize production, nor can the
     # failed original candidate be revived by an owner decision.
-    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE):
+    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE,FAILED_CREDIT_REVIEW):
         try:
             candidate(root,rejected)
         except ValueError:pass

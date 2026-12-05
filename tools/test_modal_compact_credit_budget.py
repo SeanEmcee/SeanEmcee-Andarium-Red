@@ -7,6 +7,8 @@ import copy
 import hashlib
 import json
 from unittest.mock import Mock
+from collections.abc import Mapping
+from types import MappingProxyType
 
 import modal_compact_credit_budget as budget
 from modal_dependency_ingress import encode
@@ -31,7 +33,47 @@ def reject(fn):
     except ValueError:return
     raise AssertionError('unsafe free-credit transaction accepted')
 
+def mapping_contract():
+    class RateMapping(Mapping):
+        def __init__(self,values):self.values=values
+        def __getitem__(self,key):return self.values[key]
+        def __iter__(self):return iter(k for k in self.values if k!='egress_gib_cost')
+        def __len__(self):return len(self.values)-1
+    for rates in (MappingProxyType(RATES),RateMapping(RATES)):
+        assert not isinstance(rates,dict)
+        assert budget.rate_snapshot(rates)==RATES
+        assert budget.compute_reserve(rates)==RATE
+        receipt=budget.make_proof(summary(),rates,'a'*64)
+        assert budget.recheck(receipt,summary(),rates,'a'*64,prospective=True)==receipt['initial']
+    for bad in ([],NS(get=RATES.get),RateMapping({k:v for k,v in RATES.items() if k!='egress_gib_cost'}),
+                RateMapping(RATES|{'egress_gib_cost':D('NaN')}),
+                RateMapping(RATES|{'egress_gib_cost':0.04}),
+                RateMapping(RATES|{'volume_storage_gib_month_cost':D('0')})):
+        reject(lambda bad=bad:budget.rate_snapshot(bad))
+    print('MAPPING_RATE_CONTRACT_AND_FAIL_CLOSED_KEYS_PASS',flush=True)
+
+
+def pinned_sdk_contract():
+    import importlib.metadata
+    import inspect
+    from modal._workspace import _WorkspaceBillingRates,_WorkspaceBillingManager
+    assert importlib.metadata.version('modal')=='1.6.4'
+    assert issubclass(_WorkspaceBillingRates,Mapping) and not issubclass(_WorkspaceBillingRates,dict)
+    source=inspect.getsource(_WorkspaceBillingManager.rates)
+    assert '_WorkspaceBillingRates(' in source
+    # Construct the SDK's own response class from synthetic numeric strings,
+    # without hydrating a Workspace or calling any remote service.
+    fixture=_WorkspaceBillingRates({k:str(v) for k,v in RATES.items()},{},{},'fixture')
+    assert budget.rate_snapshot(fixture)==RATES and budget.compute_reserve(fixture)==RATE
+    assert budget.validate_proof(budget.make_proof(summary(),fixture,'a'*64))==RATE
+    blocked=_WorkspaceBillingRates({k:str(v) for k,v in RATES.items()},{},
+                                   {'egress_gib_cost':'fixture unavailable'},'fixture')
+    reject(lambda:budget.rate_snapshot(blocked))
+    print('PINNED_MODAL_1_6_4_ACTUAL_RATE_MAPPING_CONTRACT_PASS; NO_PROVIDER_ACCESS',flush=True)
+
+
 def main():
+    mapping_contract()
     initial=summary();pin='a'*64
     receipt=budget.make_proof(initial,RATES,pin)
     assert budget.validate_proof(receipt,pin)==RATE

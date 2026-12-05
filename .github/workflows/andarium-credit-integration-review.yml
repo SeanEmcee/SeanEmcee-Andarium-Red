@@ -10,7 +10,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   regression:
-    if: github.ref == 'refs/heads/review/modal-free-credit-feasibility-20261204' && github.run_attempt == 1
+    # Historical qualification is bound to its original reviewed commit.
+    # Successors are tested by the separate exact-candidate workflow.
+    if: github.ref == 'refs/heads/review/modal-free-credit-feasibility-20261204' && github.run_attempt == 1 && github.sha == 'da19b1b62d9f9f109db203889110d109226682f9'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:

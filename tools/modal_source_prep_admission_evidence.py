@@ -692,7 +692,18 @@ def production_credit_readonly():
     if [x.name for x in modal.Environment.objects.list()]!=['main'] or [x.name for x in modal.Volume.objects.list(environment_name='main')]!=[VOLUME]:
         raise ValueError('workspace scope differs')
     summary=w.billing.summary(cycle='2026-12')
-    obs=observation(summary);rates=w.billing.rates();reserve=new_reserve(rates)
+    obs=observation(summary);rates=w.billing.rates()
+    from collections.abc import Mapping
+    from modal_compact_credit_budget import RATE_KEYS
+    from modal._workspace import _WorkspaceBillingRates
+    if not isinstance(rates,_WorkspaceBillingRates) or not isinstance(rates,Mapping):
+        raise ValueError('unreviewed actual SDK rate response type')
+    print('PRODUCTION_CREDIT_SDK_RATE_TYPE='+type(rates).__module__+'.'+type(rates).__qualname__,flush=True)
+    for key in sorted(RATE_KEYS):
+        value=rates.get(key)
+        print('PRODUCTION_CREDIT_RATE_FIELD '+key+' type='+type(value).__name__+
+              (' value='+str(value) if type(value) is Decimal and value.is_finite() else ''),flush=True)
+    reserve=new_reserve(rates)
     exposure=enforce(obs,obs,reserve,prospective=True)
     print('PRODUCTION_CREDIT_COMPUTE_METER_UPPER='+obs['compute_upper'],flush=True)
     print('PRODUCTION_CREDIT_GROSS_USD='+obs['gross']+' BILLED_USD='+obs['billed'],flush=True)

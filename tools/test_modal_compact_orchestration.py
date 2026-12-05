@@ -75,6 +75,7 @@ def writer_cleanup():
     def transaction():
         tx=provider.CompactTransaction.__new__(provider.CompactTransaction)
         tx.state='bound';tx.deadline=monotonic()+1200;tx.writer_id='sb-expected'
+        tx.verify_activation=Mock()
         tx.check_spending=Mock();tx.reconcile=Mock()
         wrong=NS(object_id='sb-unrelated',poll=Mock(return_value=None),terminate=Mock())
         tx.modal=NS(Sandbox=NS(from_id=lambda x:wrong,list=lambda:[wrong]))
@@ -83,8 +84,14 @@ def writer_cleanup():
     reject(lambda:old(tx,budget))
     wrong.terminate.assert_called_once_with(wait=True)
     tx,wrong=transaction()
-    with patch.object(provider,'require_runtime_qualification'):
-        reject(lambda:provider.execute_bound(tx,budget))
+    tx.verify_activation.side_effect=ValueError('fixture activation refused')
+    reject(lambda:provider.execute_bound(tx,budget))
+    tx.check_spending.assert_not_called();tx.reconcile.assert_not_called();wrong.terminate.assert_not_called()
+    tx,wrong=transaction()
+    # Authenticate at the current instance boundary, not the obsolete
+    # global function. Both tests remain completely inert provider fixtures.
+    reject(lambda:provider.execute_bound(tx,budget))
+    tx.verify_activation.assert_called_once_with(fresh=False)
     wrong.terminate.assert_not_called()
     tx.reconcile.assert_called_once()
     assert tx.state=='failed'

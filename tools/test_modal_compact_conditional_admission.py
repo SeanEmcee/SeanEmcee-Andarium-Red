@@ -62,6 +62,7 @@ def main():
     reject(lambda:a.candidate(root,a.FIFTH_BASE))
     reject(lambda:a.candidate(root,a.PREVIOUS_SIXTH))
     reject(lambda:a.candidate(root,a.CREDIT_BASE))
+    reject(lambda:a.candidate(root,a.FAILED_CREDIT_REVIEW))
     # Preserve the previously qualified isolated controller and streaming
     # implementation byte-for-byte; only the compact generation constants
     # change the consumed-generation exclusion.

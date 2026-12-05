@@ -6,6 +6,7 @@ billed charges and full ancillary allowance offsets. The active production
 ancestry/owner gate remains mandatory and is not granted by this module.
 """
 from decimal import Decimal, InvalidOperation
+from collections.abc import Mapping
 import hashlib
 import json
 import re
@@ -52,9 +53,17 @@ def number(value):
 
 
 def rate_snapshot(rates):
-    if not isinstance(rates,dict) or not RATE_KEYS<=set(rates):
-        raise ValueError('authenticated rates missing')
-    result={key:decimal(rates[key]) for key in RATE_KEYS}
+    # Modal's SDK returns a Mapping, not necessarily a dict. Read the
+    # exact required keys directly; SDK iteration can omit deprecated keys.
+    # Missing/blocked keys and non-Decimal values remain fail-closed.
+    if not isinstance(rates,Mapping):
+        raise ValueError('authenticated rates must be a mapping')
+    result={}
+    for key in sorted(RATE_KEYS):
+        value=rates.get(key)
+        if value is None:
+            raise ValueError('authenticated rate missing: '+key)
+        result[key]=decimal(value)
     if any(v<=0 for v in result.values()):
         raise ValueError('nonpositive authenticated rate')
     return result
