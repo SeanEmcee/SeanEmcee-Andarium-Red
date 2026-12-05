@@ -129,17 +129,23 @@ def reconstruct(tree_body, commit_body, *, revision=REVISION, root=ROOT):
             'tree_bytes': raw_bytes, 'inventory_sha256': hashlib.sha256(('\n'.join(ids)+'\n').encode()).hexdigest()}
 
 
-def verify(bodies):
-    """Use original object-info parser and exact historical production pins."""
-    if set(bodies) != set(CAPS) or any(type(bodies[p]) is not bytes or not 0<len(bodies[p])<=CAPS[p] for p in CAPS):
-        raise ValueError('incomplete bounded metadata bodies')
-    result = reconstruct(bodies['tree'], bodies['commit'])
+def verify_inventory(tree_body, commit_body):
+    """Authenticate membership before constructing any object-info request."""
+    result = reconstruct(tree_body, commit_body)
     ids = result['ids']
     if (len(ids),result['tree_objects'],result['entries'],result['tree_bytes'],result['inventory_sha256']) != (2490,383,7583,283815,INVENTORY_SHA):
         raise ValueError('historical inventory proof differs')
     if result['paths'].get(TARGET_PATH) not in ((TARGET,0o100644),(TARGET,0o100755)):
         raise ValueError('reference target differs')
-    found, request = verify_sizes(ids, bodies['capabilities'], bodies['sizes'], REPORT_SHA)
+    return result
+
+
+def verify(bodies):
+    """Use original object-info parser and exact historical production pins."""
+    if set(bodies) != set(CAPS) or any(type(bodies[p]) is not bytes or not 0<len(bodies[p])<=CAPS[p] for p in CAPS):
+        raise ValueError('incomplete bounded metadata bodies')
+    result = verify_inventory(bodies['tree'], bodies['commit'])
+    found, request = verify_sizes(result['ids'], bodies['capabilities'], bodies['sizes'], REPORT_SHA)
     if sum(found.values()) != 1080927065 or max(found.values()) != 64495908 or found[TARGET] != 19:
         raise ValueError('historical size proof differs')
     return result | {'sizes': found, 'request_bytes':len(request), 'report_sha256':REPORT_SHA,
@@ -148,7 +154,7 @@ def verify(bodies):
 
 def verify_sizes(ids, cap_body, raw, expected_sha):
     """Verify exact raw response before accepting original parser results."""
-    from modal_upstream_recovery_inventory import capabilities, size_request, sizes
+    from modal_object_info import capabilities, size_request, sizes
     if not 0<len(cap_body)<=CAPS['capabilities'] or not 0<len(raw)<=CAPS['sizes']:
         raise ValueError('size metadata body bounds')
     caps = capabilities(cap_body)
