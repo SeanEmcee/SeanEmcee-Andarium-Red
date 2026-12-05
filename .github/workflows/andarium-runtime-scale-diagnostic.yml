@@ -1,0 +1,33 @@
+name: Andarium Red - isolated project-count runtime diagnostic
+on:
+  push:
+    branches: [review/modal-runtime-scale-20261204]
+    paths: ['.github/workflows/andarium-runtime-scale-diagnostic.yml','tools/test_modal_runtime_scale_diagnostic.py']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-runtime-scale-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.ref == 'refs/heads/review/modal-runtime-scale-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify qualified source unchanged and no owner authorization
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'd86e7c59632e257c34ec09f3f1aec6f4b533412e'
+          git diff --exit-code 'd86e7c59632e257c34ec09f3f1aec6f4b533412e' HEAD -- . ':!.github/workflows/andarium-runtime-scale-diagnostic.yml' ':!tools/test_modal_runtime_scale_diagnostic.py'
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          git lfs version
+      - name: Measure actual unchanged Git and LFS source at full synthetic project count
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=10s 390s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_runtime_scale_diagnostic.py
