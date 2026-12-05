@@ -280,15 +280,15 @@ def main(args):
         require_runtime_qualification(root,os.environ)
         print('COMPACT_AUTHENTICATED_OWNER_ADMISSION_PASS; NO_PROVIDER_ACCESS',flush=True)
     elif args==['--once']:
-        # Independent credential-free check before provider SDK import.
-        require_runtime_qualification(root,os.environ)
-        import modal
+        # CompactTransaction owns the independent full authentication and
+        # imports the provider only after it succeeds. No duplicate full
+        # historical review in this process, no cached authority.
         # SIGTERM from the outer timeout must enter the same failure cleanup.
         import signal
         def interrupted(signum,frame):
             raise KeyboardInterrupt('compact preparation interrupted')
         signal.signal(signal.SIGTERM,interrupted)
-        tx=CompactTransaction(modal,root,os.environ)
+        tx=CompactTransaction(None,root,os.environ)
         launch(tx,root,os.environ)
     else:
         raise SystemExit('explicit reviewed compact command required')

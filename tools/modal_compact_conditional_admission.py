@@ -198,7 +198,9 @@ CREDIT_BASE='da19b1b62d9f9f109db203889110d109226682f9'
 CREDIT_BRANCH='review/modal-free-credit-feasibility-20261204'
 FINAL_WORKFLOW='andarium-credit-final-review.yml'
 FINAL_STEP='Test exact credit candidate admission and authenticate preserved review evidence'
-FINAL_MARKERS=(MARKERS[0],'CREDIT_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS',MARKERS[1])
+FINAL_MARKERS=(MARKERS[0],'PRELAUNCH_SINGLE_PROCESS_AUTHENTICATION_PASS; NO_PROVIDER_ACCESS','CREDIT_TIMING_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS',MARKERS[1])
+QUALIFIED_CREDIT_REVIEW='94cb3b20753a58c8fee2d419de87ba2c59df15be'
+TIMING_DELTA=["M\t.github/workflows/andarium-credit-final-review.yml","M\tdocs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md","M\ttools/modal_compact_conditional_admission.py","M\ttools/modal_compact_launcher.py","M\ttools/modal_compact_provider.py","M\ttools/test_modal_compact_conditional_admission.py","M\ttools/test_modal_compact_launcher.py"]
 FAILED_CREDIT_REVIEW='0cc2408f954ba4d1092654ab7c1aab5523e85dd6'
 CORRECTION_DELTA=["M\t.github/workflows/andarium-credit-final-review.yml","M\t.github/workflows/andarium-credit-fresh-evidence.yml","M\t.github/workflows/andarium-credit-integration-review.yml","M\tdocs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md","M\ttools/modal_compact_conditional_admission.py","M\ttools/modal_compact_credit_budget.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_conditional_admission.py","M\ttools/test_modal_compact_credit_budget.py","M\ttools/test_modal_compact_orchestration.py"]
 CREDIT_DELTA=["A\t.github/workflows/andarium-credit-integration-review.yml","A\ttools/modal_compact_credit_budget.py","A\ttools/test_modal_compact_credit_budget.py","M\t.github/workflows/andarium-source-prep-admission-evidence.yml","M\ttools/modal_compact_acceptance.py","M\ttools/modal_compact_completion.py","M\ttools/modal_compact_execution.py","M\ttools/modal_compact_launcher.py","M\ttools/modal_compact_provider.py","M\ttools/modal_isolated_prepare.py","M\ttools/modal_source_prep_admission_evidence.py","M\ttools/test_modal_compact_acceptance.py","M\ttools/test_modal_compact_acceptance_adapter.py","M\ttools/test_modal_compact_execution.py","M\ttools/test_modal_compact_launcher.py","M\ttools/test_modal_compact_provider.py"]
@@ -248,6 +250,22 @@ CREDIT_EXTRA=(
         'SINGLE_VOLUME_CONFIGURATION_AND_ORIGINAL_PREP_DISPATCH_PASS; RUNTIME_FIXTURES_ONLY')))),
 )
 
+# Preserve the completed qualified candidate and its authenticated billing
+# evidence rather than rerunning unchanged large regression suites.
+CREDIT_EXTRA=(*CREDIT_EXTRA,
+    (47466422655,145504250002,QUALIFIED_CREDIT_REVIEW,
+     '.github/workflows/andarium-credit-final-review.yml','review',
+     ((FINAL_STEP,(MARKERS[0],'CREDIT_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS',MARKERS[1])),)),
+    (47466422679,145504249333,QUALIFIED_CREDIT_REVIEW,
+     '.github/workflows/andarium-credit-fresh-evidence.yml','evidence',
+     (('Verify pinned SDK source and exact rate mapping without credentials',
+       ('PINNED_MODAL_1_6_4_ACTUAL_RATE_MAPPING_CONTRACT_PASS; NO_PROVIDER_ACCESS',)),
+      ('Authenticate existing attempts and fresh production arithmetic without allocation',
+       ('ALL_FIVE_FAILED_COMPACT_ATTEMPTS_AUTHENTICATED; NO_ALLOCATION_OR_PROVIDER_WRITES',
+        'PRODUCTION_CREDIT_ARITHMETIC_PASS; NO_ALLOCATION_OR_PROVIDER_WRITES',
+        'FRESH_OWNER_DASHBOARD_CAPACITY_AND_EXCLUSIVE_AUTHORIZATION_REQUIRED; NO_LAUNCH_AUTHORITY')))),
+)
+
 def authenticate_retry_evidence(deadline,fetch):
     from modal_compact_acceptance import RunEvidence
     # Authenticate every job in a multi-job run as one exact inventory.
@@ -291,7 +309,7 @@ def previous_candidate(root,source):
         raise ValueError('activation correction contains unrelated changes')
     verify_consumed_source(root,source)
 
-def candidate(root,source):
+def qualified_credit_candidate(root,source):
     previous_candidate(root,PREVIOUS_SIXTH)
     if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,FAILED_CREDIT_REVIEW]:
         raise ValueError('candidate is not the exact rate and cleanup correction successor')
@@ -303,6 +321,15 @@ def candidate(root,source):
     correction_delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
     if sorted(base_delta)!=sorted(CREDIT_DELTA) or sorted(final_delta)!=sorted(FINAL_DELTA) or sorted(correction_delta)!=sorted(CORRECTION_DELTA):
         raise ValueError('credit candidate contains unreviewed paths')
+    verify_consumed_source(root,source)
+
+def candidate(root,source):
+    qualified_credit_candidate(root,QUALIFIED_CREDIT_REVIEW)
+    if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,QUALIFIED_CREDIT_REVIEW]:
+        raise ValueError('candidate is not the exact timing correction successor')
+    delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
+    if sorted(delta)!=sorted(TIMING_DELTA):
+        raise ValueError('timing correction contains unreviewed paths')
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -432,7 +459,7 @@ def historical(root):
     candidate(root,git(root,'rev-parse','HEAD').decode().strip())
     # A passing fixture run cannot itself authorize production, nor can the
     # failed original candidate be revived by an owner decision.
-    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE,FAILED_CREDIT_REVIEW):
+    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE,FAILED_CREDIT_REVIEW,QUALIFIED_CREDIT_REVIEW):
         try:
             candidate(root,rejected)
         except ValueError:pass

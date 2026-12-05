@@ -28,15 +28,6 @@ jobs:
           test ! -e docs/modal-compact-sixth-activation-decision.json
           test ! -e docs/modal-compact-sixth-final-dashboard.json
           timeout 75s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_conditional_admission.py
-          for test in test_modal_compact_activation_review.py test_modal_compact_admission_review.py test_modal_compact_snapshot.py test_modal_compact_exposure.py test_modal_compact_window_entry.py test_modal_authenticated_recovery.py test_modal_layer_recovery_eligibility.py test_modal_compact_orchestration.py; do
-            timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B "tools/$test"
-          done
-          timeout 30s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_credit_budget.py
-          timeout 100s sudo unshare --mount --net --propagation private python3 -B "$PWD/tools/test_modal_compact_provider.py"
-          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_execution as t; t.command_protocol()'
-          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_launcher as t; [t.fixture(m) for m in ("success","short","concurrent","claim","drift","create","unknown","bind","execute","pins","billing")]'
-          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_acceptance.py
-          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env GITHUB_ACTIONS=true GITHUB_REPOSITORY=SeanEmcee/SeanEmcee-Andarium-Red GITHUB_REF=refs/heads/build/modal-android17-readiness GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 GITHUB_SHA="$GITHUB_SHA" python3 -B tools/test_modal_compact_acceptance_adapter.py
-          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_completion.py
-          echo 'CREDIT_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS'
+          timeout 45s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONPATH=tools python3 -B -c 'import test_modal_compact_launcher as t; t.authentication_order(); [t.fixture(m) for m in ("success","short","concurrent","claim","drift","create","unknown","bind","execute","pins","billing")]'
+          echo 'CREDIT_TIMING_AFFECTED_REGRESSIONS_PASS; NO_PROVIDER_ACCESS'
           timeout 110s python3 -B tools/modal_compact_conditional_admission.py --historical

@@ -167,7 +167,55 @@ def fixture(mode):
         if mode in ('unknown','create','short','concurrent','claim','drift'):sb.terminate.assert_not_called()
         if mode in ('short','concurrent'):tx.claim.assert_not_called()
 
+def authentication_order():
+    import builtins
+    import modal_compact_provider as provider
+    real_import=builtins.__import__
+    class StopBeforeProvider(Exception):pass
+    root=Path('/fixture')
+    events=[]
+    def importer(name,*args,**kwargs):
+        if name=='modal':
+            events.append('sdk-import')
+            raise StopBeforeProvider()
+        return real_import(name,*args,**kwargs)
+    def gate(*args):
+        events.append('full-authentication')
+        return {'authorization_sha':'a'*40}
+    def approval(*args):
+        events.append('approval-rebind')
+        return {},None,'a'*40
+    with patch.object(builtins,'__import__',side_effect=importer),patch.object(
+            provider,'require_runtime_qualification',side_effect=ValueError('denied')) as auth:
+        reject(lambda:provider.CompactTransaction(None,root,{}))
+        reject(lambda:provider.CompactTransaction(object(),root,{}))
+        assert auth.call_count==2 and not events
+    with patch.object(builtins,'__import__',side_effect=importer),patch.object(
+            provider,'require_runtime_qualification',side_effect=gate) as auth,patch.object(
+            provider,'reviewed_approval',side_effect=approval):
+        try:provider.CompactTransaction(None,root,{})
+        except StopBeforeProvider:pass
+        else:raise AssertionError('SDK import boundary not reached')
+        auth.assert_called_once_with(root,{})
+        assert events==['full-authentication','approval-rebind','sdk-import']
+    events.clear()
+    with patch.object(builtins,'__import__',side_effect=importer),patch.object(
+            provider,'require_runtime_qualification',side_effect=gate),patch.object(
+            provider,'reviewed_approval',return_value=({},None,'b'*40)):
+        reject(lambda:provider.CompactTransaction(None,root,{}))
+        assert events==['full-authentication']
+    import signal
+    with patch.object(l,'require_runtime_qualification',side_effect=AssertionError('duplicate launcher auth')),patch.object(
+            l,'CompactTransaction',return_value=object()) as constructor,patch.object(
+            l,'launch') as launch,patch.object(signal,'signal'):
+        l.main(['--once'])
+        constructor.assert_called_once_with(None,Path(l.__file__).resolve().parent.parent,os.environ)
+        launch.assert_called_once_with(constructor.return_value,Path(l.__file__).resolve().parent.parent,os.environ)
+    print('PRELAUNCH_SINGLE_PROCESS_AUTHENTICATION_PASS; NO_PROVIDER_ACCESS',flush=True)
+
+
 def main():
+    authentication_order()
     reject(lambda:l.main(['--once']))
     reject(lambda:l.launch(None,Path('/fixture'),{}))
     routes()

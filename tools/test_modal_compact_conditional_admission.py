@@ -63,6 +63,7 @@ def main():
     reject(lambda:a.candidate(root,a.PREVIOUS_SIXTH))
     reject(lambda:a.candidate(root,a.CREDIT_BASE))
     reject(lambda:a.candidate(root,a.FAILED_CREDIT_REVIEW))
+    reject(lambda:a.candidate(root,a.QUALIFIED_CREDIT_REVIEW))
     # Preserve the previously qualified isolated controller and streaming
     # implementation byte-for-byte; only the compact generation constants
     # change the consumed-generation exclusion.
@@ -150,7 +151,7 @@ def main():
         # A successful two-job workflow must include both exact jobs, with
         # distinct job IDs and both original executable receipts.
         actual=evidence(specs)
-        for rid in (47464040993,47465131591,1111):
+        for rid in (47464040993,47465131591,47466422655,47466422679,1111):
             key=ROOT+'runs/'+str(rid)
             wrong=json.loads(actual(key,1048576,0))|{'head_branch':BRANCH}
             reject(lambda:check(ev=lambda path,cap,end:json.dumps(wrong).encode() if path==key else actual(path,cap,end)))

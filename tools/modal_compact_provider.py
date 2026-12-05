@@ -336,6 +336,11 @@ class CompactTransaction:
         doc,plan,source=reviewed_approval(root,env)
         if proof['authorization_sha']!=source:
             raise ValueError('transaction source differs from authenticated admission')
+        # The launcher supplies None: authenticate once in this process,
+        # before importing the SDK. Direct callers still cannot bypass the
+        # full gate, even if they supply an already imported SDK object.
+        if modal is None:
+            import modal
         self._activation=tuple(sorted(proof.items()))
         # Retain only dispatch identity, never provider or GitHub credentials.
         self._activation_env={k:env[k] for k in ('GITHUB_ACTIONS','GITHUB_REPOSITORY','GITHUB_REF',
