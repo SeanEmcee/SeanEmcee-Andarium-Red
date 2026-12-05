@@ -332,14 +332,27 @@ def verify_recovery_receipts(generation,ident,seal,size,evidence,*,compact_cap=N
         result_extra=extra|{'encoded_bytes':count}
     elif compact_cap is not None:
         raise ValueError('compact bound on legacy generation')
+    attempt_extra=dict(extra)
+    credit_cap='3'
+    if generation.startswith('layer-compact-'):
+        from modal_compact_completion import SIXTH_GEN
+        if generation==SIXTH_GEN:
+            from modal_compact_credit_budget import MAX_PROVIDER_SECONDS, MIN_CONTROLLER_SECONDS, validate_proof
+            if type(attempt.get('provider_timeout_cap_seconds')) is not int or attempt['provider_timeout_cap_seconds']!=MAX_PROVIDER_SECONDS or type(attempt.get('timeout')) is not int or attempt['timeout']<MIN_CONTROLLER_SECONDS:
+                raise ValueError('sixth preparation provider or controller duration differs')
+            credit=attempt.get('credit_budget')
+            if str(validate_proof(credit))!=attempt.get('compute_ceiling_usd'):
+                raise ValueError('sixth preparation credit receipt differs')
+            attempt_extra.update(provider_timeout_cap_seconds=MAX_PROVIDER_SECONDS,credit_budget=credit)
+            credit_cap='2'
     if (set(attempt)!={'source','snapshot','root','timeout','max_credit_usd',
-                      'layer_bytes','generation','compute_ceiling_usd'}|set(extra) or
-        any(attempt.get(k)!=v for k,v in extra.items()) or
+                      'layer_bytes','generation','compute_ceiling_usd'}|set(attempt_extra) or
+        any(attempt.get(k)!=v for k,v in attempt_extra.items()) or
         attempt['source']!=source or attempt['snapshot']!=PINS['snapshot'] or
         attempt['root']!=ROOT_IMAGE or attempt['generation']!=generation or
         type(attempt['layer_bytes']) is not int or attempt['layer_bytes']!=size or
         type(attempt['timeout']) is not int or not 900<=attempt['timeout']<=1800 or
-        attempt['max_credit_usd']!='3'):
+        attempt['max_credit_usd']!=credit_cap):
         raise ValueError('preparation attempt identity differs')
     from decimal import Decimal, InvalidOperation
     try:

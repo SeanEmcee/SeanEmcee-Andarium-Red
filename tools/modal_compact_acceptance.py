@@ -18,6 +18,8 @@ from modal_compact_completion import (EGRESS_METRIC,check_sixth_dashboard,window
     SIXTH_MONTHLY_CEILING,SIXTH_COMBINED_RESERVE,SIXTH_GROSS_FLOOR,
     utc,control)
 from modal_compact_topology import CompactCapacity,STORAGE_CEILING,EGRESS_CEILING
+from modal_compact_credit_budget import (validate_proof as validate_credit_proof, recheck as recheck_credit,
+    MIN_PROVIDER_SECONDS, MAX_PROVIDER_SECONDS)
 from modal_checkpoint_transport import SHA,prefix
 from modal_dependency_ingress import encode
 from modal_changed_layer import GIB,MIB
@@ -29,7 +31,8 @@ ATTESTATION='docs/modal-compact-sixth-final-dashboard.json'
 COMPACT_CAP=224*MIB
 PINS_KEYS={'source','generation','attempt_sha256','result_sha256'}
 SCOPE_KEYS={'source','generation','volume_id','writer_id','capacity','window',
-            'initial_meter_usd','compute_reserve_usd','completed_utc'}
+            'initial_meter_usd','compute_reserve_usd','completed_utc','credit_budget',
+            'provider_timeout_seconds','writer_expires_utc'}
 
 
 def exact_sha(s):
@@ -134,15 +137,22 @@ def preparation(run_id,source,ident,seal,size,read,deadline,*,fetch=github_read)
     if plan.storage_used!=dash['storage_upper_bytes'] or plan.egress_used!=dash['egress_upper_bytes'] or times[0]<utc(scope['window']['admitted_utc']) or completed>=expires:
         raise ValueError('compact admitted window differs')
     initial=number(scope['initial_meter_usd']);reserve=number(scope['compute_reserve_usd'])
-    if not 0<reserve<=Decimal('1.5') or max(initial,SIXTH_GROSS_FLOOR)+SIXTH_COMBINED_RESERVE>SIXTH_MONTHLY_CEILING:
-        raise ValueError('invalid admitted spending')
+    proof=scope['credit_budget']
+    seconds=scope['provider_timeout_seconds'];writer_expires=utc(scope['writer_expires_utc'])
+    if (validate_credit_proof(proof,scope['window']['sha256'])!=reserve or
+        number(proof['initial']['gross'])!=initial or type(seconds) is not int or
+        not MIN_PROVIDER_SECONDS<=seconds<=MAX_PROVIDER_SECONDS or
+        writer_expires>expires-timedelta(seconds=180) or
+        writer_expires<=utc(scope['window']['admitted_utc']) or times[0]>=writer_expires):
+        raise ValueError('invalid admitted credit or provider clock')
     evidence={'source':source,'attempt_sha256':pins['attempt_sha256'],'result_sha256':pins['result_sha256']}
     for key,cap in (('attempt',4096),('result',8192)):
         remaining(deadline)
         evidence[key]=read(control(GEN)+key+'.json',cap)
         remaining(deadline)
     verify_recovery_receipts(GEN,ident,seal,size,evidence,compact_cap=plan.encoded_cap)
-    if number(json.loads(evidence['attempt'])['compute_ceiling_usd'])!=reserve:
+    attempt=json.loads(evidence['attempt'])
+    if number(attempt['compute_ceiling_usd'])!=reserve or attempt.get('credit_budget')!=proof:
         raise ValueError('attempt reserve differs from scope')
     run.meta()
     return evidence,scope,plan,times[-1]
@@ -223,7 +233,7 @@ def inspect_acceptance(root,env):
     if git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',parent).decode().splitlines()!=['A\t'+APPROVAL]:
         raise ValueError('acceptance parent is not the preparation authorization')
     approval=json.loads(git(root,'show',parent+':'+APPROVAL))
-    if approval.get('generation')!=GEN or approval.get('volume_id')!=REVIEWED_VOLUME_ID:
+    if approval.get('generation')!=GEN or approval.get('volume_id')!=REVIEWED_VOLUME_ID or approval.get('max_seconds')!=MAX_PROVIDER_SECONDS or approval.get('max_credit_usd')!=2:
         raise ValueError('original preparation authorization differs')
     if importlib.metadata.version('modal')!='1.6.4':raise ValueError('reviewed SDK differs')
     import modal
@@ -251,8 +261,8 @@ def inspect_acceptance(root,env):
     if handle.object_id!=scope['writer_id'] or type(handle.poll()) is not int:
         raise ValueError('writer termination not authenticated')
     reserve=number(scope['compute_reserve_usd'])
-    if compute_reserve(w.billing.rates())!=reserve:raise ValueError('authenticated rate drift')
-    check_compact_reservation(w,number(scope['initial_meter_usd']),reserve)
+    recheck_credit(scope['credit_budget'],w.billing.summary(cycle='2026-12'),
+        w.billing.rates(),scope['window']['sha256'])
     verify_idle()
     if list(modal.Sandbox.list()):raise ValueError('concurrent Sandbox')
     if [v.name for v in modal.Environment.objects.list()]!=['main'] or [v.name for v in modal.Volume.objects.list(environment_name='main')]!=[VOLUME]:

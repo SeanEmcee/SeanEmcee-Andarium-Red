@@ -31,6 +31,8 @@ from modal_clean_host_root import PREFIX as ROOT_PREFIX
 from modal_isolated_prepare import ROOT_SEAL
 from modal_qualification_admission import ROOT_IMAGE
 import hashlib
+from modal_compact_credit_budget import (make_proof as make_credit_proof, recheck as recheck_credit,
+    validate_proof as validate_credit_proof, number as credit_number, MAX_PROVIDER_SECONDS)
 
 from modal_compact_completion import (CONSUMED_GEN, RETRY_GEN, THIRD_GEN, FOURTH_GEN, FIFTH_GEN, SIXTH_GEN,
     SIXTH_MONTHLY_CEILING, SIXTH_COMBINED_RESERVE, SIXTH_GROSS_FLOOR, check_sixth_dashboard)
@@ -154,7 +156,7 @@ def reviewed_approval(root,env):
     if not isinstance(doc,dict) or set(doc)!={'schema','reviewed_source','generation','volume_id','authorized_vm_count',
         'max_seconds','max_credit_usd','out_of_pocket_limit_usd','capacity','dashboard'}:
         raise ValueError('invalid compact authorization')
-    for k,v in {'schema':1,'authorized_vm_count':1,'max_seconds':1800,'max_credit_usd':3,'out_of_pocket_limit_usd':0}.items():
+    for k,v in {'schema':1,'authorized_vm_count':1,'max_seconds':MAX_PROVIDER_SECONDS,'max_credit_usd':2,'out_of_pocket_limit_usd':0}.items():
         if type(doc[k]) is not int or doc[k]!=v:
             raise ValueError('compact approval differs: '+k)
     parent=doc['reviewed_source']
@@ -369,8 +371,11 @@ class CompactTransaction:
             raise ValueError('workspace identity mismatch')
         self.app=inspect_provider(modal)
         verify_idle()
-        self.initial=bill(self.workspace)
-        self.estimate=compute_reserve(self.workspace.billing.rates())
+        self.credit_budget=make_credit_proof(self.workspace.billing.summary(cycle='2026-12'),
+            self.workspace.billing.rates(),self.evidence['sha256'])
+        self._credit_budget_bytes=encode(self.credit_budget)
+        self.initial=credit_number(self.credit_budget['initial']['gross'])
+        self.estimate=validate_credit_proof(self.credit_budget,self.evidence['sha256'])
         self.volume=modal.Volume.from_name(VOLUME,environment_name='main',create_if_missing=False)
         self.volume.hydrate()
         self.mounts=single_volume_mount(self.volume,expected_id=doc['volume_id'])
@@ -401,12 +406,31 @@ class CompactTransaction:
         if encode(self.evidence)!=self._window_bytes:
             raise ValueError('admitted dashboard window mutated')
         admit(self.plan,self.evidence,self.deadline)
-        if compute_reserve(self.workspace.billing.rates())!=self.estimate:
-            raise ValueError('authenticated rate drift')
-        check_compact_reservation(self.workspace,self.initial,self.estimate)
+        self.check_credit(prospective=self.state in ('reviewed','claimed'))
+
+    def check_credit(self,*,prospective=False):
+        from modal_dependency_ingress import encode
+        if encode(self.credit_budget)!=self._credit_budget_bytes or validate_credit_proof(
+                self.credit_budget,self.evidence['sha256'])!=self.estimate:
+            raise ValueError('immutable admitted credit budget changed')
+        return recheck_credit(self.credit_budget,self.workspace.billing.summary(cycle='2026-12'),
+            self.workspace.billing.rates(),self.evidence['sha256'],prospective=prospective)
 
     def reconcile(self):
-        reconcile_compact(self.modal,self.workspace,self.initial,self.estimate)
+        # Read billing even if terminal/exclusive inventory verification fails.
+        try:
+            try:
+                verify_idle()
+                if list(self.modal.Sandbox.list()):
+                    raise ValueError('active or ambiguous Sandbox at reconciliation')
+            finally:
+                current=self.check_credit()
+                print('FINAL_AUTHENTICATED_METER_OBSERVED_USD='+current['gross']+
+                      ' BILLED_USD=0 ATTEMPT_OBSERVED_DELTA_USD='+str(credit_number(current['gross'])-self.initial),flush=True)
+        except BaseException:
+            print('FINAL_RECONCILIATION_UNVERIFIED_OR_REJECTED; NO_RETRY_OR_RECOVERY',flush=True)
+            raise
+        print('FINAL_BILLING_AND_IDLE_OBSERVATION_PASS; NOT_SETTLED_INVOICE',flush=True)
 
     def retained_read(self,key,cap):
         remaining(self.deadline)
@@ -444,7 +468,7 @@ class CompactTransaction:
                 lambda vm:self.modal.Sandbox.from_id(vm).poll())
             verify_five_failed_attempts(self.modal,self.volume,self.retained_read)
             absent(self.volume,control(GEN));absent(self.volume,prefix(GEN))
-            raw=attempt_receipt(self.source,GEN,8*GIB,self.plan,self.duration,self.estimate)
+            raw=attempt_receipt(self.source,GEN,8*GIB,self.plan,self.duration,self.estimate,credit_budget=self.credit_budget)
             self.check_spending()
             verify_idle()
             admit(self.plan,self.evidence,self.deadline,fresh=True)
@@ -524,7 +548,8 @@ class CompactTransaction:
             seal=local_result['manifest_sha256'],logical=8*GIB,encoded_count=local_result['encoded_bytes'],
             plan=self.plan,evidence=self.evidence,duration=self.duration,estimate=self.estimate,
             deadline=self.deadline,store=reader,read_control=reader.read_control,write_control=write,
-            terminated=self.terminated,check_spending=self.check_spending,reconcile=reconcile_once)
+            terminated=self.terminated,check_spending=self.check_spending,reconcile=reconcile_once,
+            credit_budget=self.credit_budget)
         return pins_out
 
 
@@ -574,7 +599,8 @@ def execute_bound(tx,budget):
         remaining(tx.deadline)
         result=stage_and_execute(sb,files,source=tx.source,plan=tx.plan,
             evidence=tx.evidence,duration=tx.duration,estimate=tx.estimate,
-            budget=budget,deadline=tx.deadline)
+            budget=budget,deadline=tx.deadline,writer_deadline=tx.writer_deadline,
+            writer_expires_utc=tx.writer_expires_utc,credit_budget=tx.credit_budget)
         remaining(tx.deadline)
     except BaseException:
         tx.state='failed'

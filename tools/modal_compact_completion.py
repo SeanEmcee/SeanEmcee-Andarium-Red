@@ -19,6 +19,7 @@ from modal_compact_topology import CompactCapacity
 from modal_isolated_prepare import verify_recovery_receipts, KERNEL_SHA
 from modal_existing_input_evidence import SNAPSHOT
 from modal_qualification_admission import ROOT_IMAGE
+from modal_compact_credit_budget import MAX_PROVIDER_SECONDS, MIN_CONTROLLER_SECONDS, validate_proof as validate_credit_proof
 
 CONSUMED_GEN='layer-compact-dedup-20261204-preparation-once'
 RETRY_GEN='layer-compact-dedup-20261204-preparation-retry-once'
@@ -87,8 +88,8 @@ def check_dashboard(dashboard):
 
 def check_sixth_dashboard(dashboard):
     observed=check_dashboard(dashboard)
-    if dashboard['monthly_limit_usd']!=float(SIXTH_MONTHLY_CEILING):
-        raise ValueError('sixth attempt requires confirmed revised limit and eligible credit coverage')
+    if type(dashboard['monthly_limit_usd']) is not int or dashboard['monthly_limit_usd']!=30 or type(dashboard['included_compute_usd']) is not int or dashboard['included_compute_usd']!=30:
+        raise ValueError('sixth attempt requires exact USD30 free-credit limit')
     return observed
 
 
@@ -141,7 +142,7 @@ def admit(plan,evidence,deadline,*,fresh=False):
     remaining(deadline)
 
 
-def attempt_receipt(source,generation,logical,plan,duration,estimate):
+def attempt_receipt(source,generation,logical,plan,duration,estimate,*,credit_budget=None):
     if not isinstance(source,str) or not re.fullmatch(r'[0-9a-f]{40}',source):
         raise ValueError('exact reviewed source required')
     control(generation)
@@ -154,10 +155,18 @@ def attempt_receipt(source,generation,logical,plan,duration,estimate):
         raise ValueError('invalid compact attempt reservation')
     if type(estimate) is not Decimal or not estimate.is_finite() or not 0<estimate<=Decimal('1.5'):
         raise ValueError('invalid compact compute reserve')
-    return encode({'source':source,'snapshot':SNAPSHOT,'root':ROOT_IMAGE,
+    fields={'source':source,'snapshot':SNAPSHOT,'root':ROOT_IMAGE,
         'timeout':duration,'max_credit_usd':'3','layer_bytes':logical,
         'generation':generation,'compute_ceiling_usd':str(estimate),
-        'format':format_for_generation(generation),'encoded_cap':plan.encoded_cap})
+        'format':format_for_generation(generation),'encoded_cap':plan.encoded_cap}
+    if generation==SIXTH_GEN:
+        if duration<MIN_CONTROLLER_SECONDS or validate_credit_proof(credit_budget)!=estimate:
+            raise ValueError('sixth attempt credit or controller duration differs')
+        fields.update(max_credit_usd='2',provider_timeout_cap_seconds=MAX_PROVIDER_SECONDS,
+                      credit_budget=credit_budget)
+    elif credit_budget is not None:
+        raise ValueError('new credit receipt on historical generation')
+    return encode(fields)
 
 
 class BoundedReader:
@@ -188,7 +197,7 @@ class BoundedReader:
 
 def complete(*,source,generation,ident,seal,logical,encoded_count,plan,evidence,
              duration,estimate,deadline,store,read_control,write_control,
-             terminated,check_spending,reconcile):
+             terminated,check_spending,reconcile,credit_budget=None):
     """Independently verify a committed generation after the writer exits.
 
     store MUST be a separate provider reader (e.g. Volume.read_file), not
@@ -202,7 +211,9 @@ def complete(*,source,generation,ident,seal,logical,encoded_count,plan,evidence,
         or type(encoded_count) is not int or not 0<encoded_count<=plan.encoded_cap):
         raise ValueError('invalid compact completion identity')
     root=control(generation)
-    attempt=attempt_receipt(source,generation,logical,plan,duration,estimate)
+    if generation==SIXTH_GEN:
+        validate_credit_proof(credit_budget,evidence['sha256'])
+    attempt=attempt_receipt(source,generation,logical,plan,duration,estimate,credit_budget=credit_budget)
     result=encode({'generation':generation,'identity':ident,'manifest_sha256':seal,
         'verified_bytes':logical,'source_restore_verified':False,'format':format_for_generation(generation),
         'encoded_cap':plan.encoded_cap,'encoded_bytes':encoded_count})
