@@ -266,12 +266,73 @@ CREDIT_EXTRA=(*CREDIT_EXTRA,
         'FRESH_OWNER_DASHBOARD_CAPACITY_AND_EXCLUSIVE_AUTHORIZATION_REQUIRED; NO_LAUNCH_AUTHORITY')))),
 )
 
+# Exact, independently qualified runtime lineage. Synthetic test receipts
+# authenticate the reviewed source improvements, NOT actual preparation,
+# checkpoint capacity, owner consent or production recovery.
+TIMING_REVIEW='d86e7c59632e257c34ec09f3f1aec6f4b533412e'
+RUNTIME_BRANCH='review/modal-runtime-scale-20261204'
+RUNTIME_DIAGNOSTIC='c1f0321879d0db03d6a0d9d6ed8f3f3333e8e926'
+RUNTIME_GIT='d8d16417c503c7477cd25a2bf661e3b50f8cc5f1'
+RUNTIME_LFS_DIAGNOSTIC='c1194c0c5534b4fd3ecf4b1fe8f99b108bf6e518'
+RUNTIME_LFS='e284baafcc2f5f7fa4758334d2d7007eb97c6740'
+RUNTIME_FINAL_WORKFLOW='andarium-runtime-admission-review.yml'
+RUNTIME_FINAL_STEP='Verify exact runtime integration and preserved admission evidence'
+RUNTIME_FINAL_MARKERS=(MARKERS[0],'RUNTIME_EXACT_GUEST_SOURCE_BINDING_PASS; NO_PROVIDER_ACCESS',MARKERS[1])
+RUNTIME_LINEAGE=(
+    (RUNTIME_DIAGNOSTIC,TIMING_REVIEW,('A\t.github/workflows/andarium-runtime-scale-diagnostic.yml','A\ttools/test_modal_runtime_scale_diagnostic.py')),
+    (RUNTIME_GIT,RUNTIME_DIAGNOSTIC,('A\t.github/workflows/andarium-runtime-owning-read-review.yml','M\ttools/modal_offline_repo.py','A\ttools/test_modal_runtime_owning_read.py')),
+    (RUNTIME_LFS_DIAGNOSTIC,RUNTIME_GIT,('A\t.github/workflows/andarium-runtime-lfs-discovery.yml','A\ttools/test_modal_runtime_lfs_discovery.py')),
+    (RUNTIME_LFS,RUNTIME_LFS_DIAGNOSTIC,('A\t.github/workflows/andarium-runtime-lfs-owning-review.yml','M\ttools/modal_offline_repo.py','A\ttools/test_modal_runtime_lfs_owning.py')),
+)
+RUNTIME_INTEGRATION_DELTA=["A\t.github/workflows/andarium-runtime-admission-review.yml","M\tdocs/MODAL_FREE_CREDIT_REVIEW_HANDOFF.md","M\ttools/modal_compact_acceptance.py","M\ttools/modal_compact_activation_review.py","M\ttools/modal_compact_conditional_admission.py","M\ttools/test_modal_compact_conditional_admission.py"]
+CREDIT_EXTRA=(*CREDIT_EXTRA,
+    (47471440336,145520693965,TIMING_REVIEW,
+     '.github/workflows/andarium-credit-final-review.yml','review',
+     ((FINAL_STEP,FINAL_MARKERS),)),)
+RUNTIME_EXTRA=(
+    (47472886525,145525410343,RUNTIME_DIAGNOSTIC,
+     '.github/workflows/andarium-runtime-scale-diagnostic.yml','diagnostic',
+     (('Measure actual unchanged Git and LFS source at full synthetic project count',
+       ('RUNTIME_SCALE_INVENTORY_SERIAL elapsed_seconds=23.484427',
+        'RUNTIME_SCALE_INVENTORY_FOUR_READERS elapsed_seconds=8.280578',
+        'RUNTIME_SCALE_INVENTORY_EQUIVALENT projects=1239 blob_entries=39656 serial_over_parallel=2.8361',
+        'RUNTIME_SCALE_CLEANLINESS_SERIAL elapsed_seconds=4.483576',
+        'RUNTIME_SCALE_CLEANLINESS_FOUR_READERS elapsed_seconds=1.445694',
+        'RUNTIME_SCALE_CLEANLINESS_EQUIVALENT projects=1239 serial_over_parallel=3.1013',
+        'RUNTIME_SCALE_ALL_PROJECT_LFS_SCAN elapsed_seconds=40.887754',
+        'RUNTIME_SCALE_DIRTY_TAIL_REJECTED; NO_PROVIDER_ACCESS',
+        'RUNTIME_SCALE_INCOMPRESSIBLE_225MIB_REJECTED_BEFORE_PUBLICATION elapsed_seconds=4.773',
+        'RUNTIME_PROJECT_COUNT_DIAGNOSTIC_PASS; SYNTHETIC_LOCAL_ONLY; NOT_ANDROID_PREPARATION_OR_LAUNCH_AUTHORITY')),)),
+    (47473297769,145526753081,RUNTIME_GIT,
+     '.github/workflows/andarium-runtime-owning-read-review.yml','review',
+     (('Execute owning source full-count and failure regression without network',
+       ('OWNING_BOUNDED_READ_BARRIER_SERIAL_DELIVERY_AGGREGATE_CAP_AND_DEADLINE_PASS; NO_PROVIDER_ACCESS',
+        'RUNTIME_SCALE_OWNING_INVENTORY elapsed_seconds=7.639624',
+        'RUNTIME_SCALE_OWNING_CLEANLINESS elapsed_seconds=1.662831',
+        'OWNING_1239_PROJECT_INVENTORY_CLEANLINESS_AND_ACTUAL_MISSING_OBJECT_PASS; NO_PROVIDER_ACCESS',
+        'OWNING_OFFLINE_GIT_PARALLEL_READ_QUALIFICATION_PASS; SYNTHETIC_LOCAL_ONLY; NOT_ANDROID_PREPARATION')),)),
+    (47473752738,145528216591,RUNTIME_LFS_DIAGNOSTIC,
+     '.github/workflows/andarium-runtime-lfs-discovery.yml','diagnostic',
+     (('Compare actual LFS read-only discovery without network',
+       ('RUNTIME_SCALE_LFS_DISCOVERY_SERIAL elapsed_seconds=28.159676',
+        'RUNTIME_SCALE_LFS_DISCOVERY_FOUR_READERS elapsed_seconds=10.678087',
+        'LFS_DISCOVERY_EQUIVALENT projects=1239 pointers=4 bytes=262144 serial_over_parallel=2.6371',
+        'LFS_DISCOVERY_LOCAL_DIAGNOSTIC_PASS; NO_PROVIDER_ACCESS; NOT_ANDROID_PREPARATION')),)),
+    (47474025158,145529098808,RUNTIME_LFS,
+     '.github/workflows/andarium-runtime-lfs-owning-review.yml','review',
+     (('Execute actual owning LFS source and negative cases without network',
+       ('OWNING_LFS_READ_BARRIER_SERIAL_MATERIALIZATION_ACCOUNTING_AND_DEADLINE_PASS; NO_PROVIDER_ACCESS',
+        'RUNTIME_SCALE_OWNING_FULL_LFS elapsed_seconds=20.964380',
+        'OWNING_LFS_1239_PROJECTS_POINTER_RESTORE_AND_REAL_HASH_REJECTION_PASS; NO_PROVIDER_ACCESS',
+        'OWNING_LFS_PARALLEL_DISCOVERY_QUALIFICATION_PASS; SYNTHETIC_LOCAL_ONLY; NOT_ANDROID_PREPARATION')),)),
+)
+
 def authenticate_retry_evidence(deadline,fetch):
     from modal_compact_acceptance import RunEvidence
     # Authenticate every job in a multi-job run as one exact inventory.
     # A successful kernel job cannot substitute for the sealed host job.
     groups={}
-    for branch,contracts in ((BRANCH,EXTRA),(CREDIT_BRANCH,CREDIT_EXTRA)):
+    for branch,contracts in ((BRANCH,EXTRA),(CREDIT_BRANCH,CREDIT_EXTRA),(RUNTIME_BRANCH,RUNTIME_EXTRA)):
         for spec in contracts:
             groups.setdefault((branch,spec[0]),[]).append(spec)
     for (branch,rid),specs in groups.items():
@@ -323,13 +384,30 @@ def qualified_credit_candidate(root,source):
         raise ValueError('credit candidate contains unreviewed paths')
     verify_consumed_source(root,source)
 
-def candidate(root,source):
+def timing_candidate(root,source):
     qualified_credit_candidate(root,QUALIFIED_CREDIT_REVIEW)
     if not sha(source) or git(root,'rev-list','--parents','-n','1',source).decode().split()!=[source,QUALIFIED_CREDIT_REVIEW]:
         raise ValueError('candidate is not the exact timing correction successor')
     delta=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',source).decode().splitlines()
     if sorted(delta)!=sorted(TIMING_DELTA):
         raise ValueError('timing correction contains unreviewed paths')
+    verify_consumed_source(root,source)
+
+def candidate(root,source):
+    timing_candidate(root,TIMING_REVIEW)
+    def exact_delta(commit,parent,allowed):
+        if not sha(commit) or git(root,'rev-list','--parents','-n','1',commit).decode().split()!=[commit,parent]:
+            raise ValueError('runtime candidate ancestry differs')
+        actual=git(root,'diff-tree','--no-commit-id','--name-status','--no-renames','-r',commit).decode().splitlines()
+        if sorted(actual)!=sorted(allowed):
+            raise ValueError('runtime candidate contains unreviewed paths')
+    for commit,parent,allowed in RUNTIME_LINEAGE:
+        exact_delta(commit,parent,allowed)
+    exact_delta(source,RUNTIME_LFS,RUNTIME_INTEGRATION_DELTA)
+    # Exact owning source bytes already exercised in workflow 47474025158.
+    for path in ('tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
+        if git(root,'show',source+':'+path)!=git(root,'show',RUNTIME_LFS+':'+path):
+            raise ValueError('qualified runtime source differs: '+path)
     verify_consumed_source(root,source)
 
 def strict_json(raw):
@@ -435,8 +513,8 @@ def conditional_admission(root,env,*,fetch=None,fetch_evidence=github_read):
     for spec in PRIOR:
         authenticate_review(spec,deadline,fetch=fetch_evidence)
     authenticate_retry_evidence(deadline,fetch_evidence)
-    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],FINAL_WORKFLOW,FINAL_STEP,FINAL_MARKERS)
-    authenticate_review(spec,deadline,fetch=fetch_evidence,branch=CREDIT_BRANCH)
+    spec=(d['review_run_id'],d['review_job_id'],d['reviewed_candidate'],RUNTIME_FINAL_WORKFLOW,RUNTIME_FINAL_STEP,RUNTIME_FINAL_MARKERS)
+    authenticate_review(spec,deadline,fetch=fetch_evidence,branch=RUNTIME_BRANCH)
     if identity(root,env,fetch=fetch)!=(proof,d,doc,plan):
         raise ValueError('conditional admission evidence changed during review')
     fresh_window(doc,plan)
@@ -459,7 +537,7 @@ def historical(root):
     candidate(root,git(root,'rev-parse','HEAD').decode().strip())
     # A passing fixture run cannot itself authorize production, nor can the
     # failed original candidate be revived by an owner decision.
-    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE,FAILED_CREDIT_REVIEW,QUALIFIED_CREDIT_REVIEW):
+    for rejected in (SIXTH_UNQUALIFIED_CANDIDATE,SIXTH_PROVIDER_FIX,PREVIOUS_SIXTH,CREDIT_BASE,FAILED_CREDIT_REVIEW,QUALIFIED_CREDIT_REVIEW,TIMING_REVIEW,RUNTIME_DIAGNOSTIC,RUNTIME_GIT,RUNTIME_LFS_DIAGNOSTIC,RUNTIME_LFS):
         try:
             candidate(root,rejected)
         except ValueError:pass

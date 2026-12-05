@@ -22,7 +22,7 @@ def reject(fn):
 def evidence(specs,*,bad=None):
     result={}
     for rid,jid,source,wf,step,markers in specs:
-        run={'id':rid,'head_sha':source,'head_branch':a.CREDIT_BRANCH if wf==a.FINAL_WORKFLOW else BRANCH,'event':'push','run_attempt':1,
+        run={'id':rid,'head_sha':source,'head_branch':a.RUNTIME_BRANCH if wf==a.RUNTIME_FINAL_WORKFLOW else BRANCH,'event':'push','run_attempt':1,
              'status':'completed','conclusion':'success','path':'.github/workflows/'+wf,
              'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}
         if bad==rid:run['conclusion']='failure'
@@ -33,8 +33,8 @@ def evidence(specs,*,bad=None):
         result[ROOT+'runs/'+str(rid)]=json.dumps(run).encode()
         result[ROOT+'runs/'+str(rid)+'/jobs?filter=all&per_page=100']=json.dumps({'total_count':1,'jobs':[job]}).encode()
         result[ROOT+'jobs/'+str(jid)+'/logs']='\n'.join('2026-12-04T21:00:0%d.123Z %s'%(i+1,m) for i,m in enumerate(markers)).encode()
-    for rid,jid,source,wf,name,steps in (*a.EXTRA,*a.CREDIT_EXTRA):
-        run={'id':rid,'head_sha':source,'head_branch':a.CREDIT_BRANCH if rid in {v[0] for v in a.CREDIT_EXTRA} else BRANCH,'event':'push','run_attempt':1,
+    for rid,jid,source,wf,name,steps in (*a.EXTRA,*a.CREDIT_EXTRA,*a.RUNTIME_EXTRA):
+        run={'id':rid,'head_sha':source,'head_branch':a.RUNTIME_BRANCH if rid in {v[0] for v in a.RUNTIME_EXTRA} else a.CREDIT_BRANCH if rid in {v[0] for v in a.CREDIT_EXTRA} else BRANCH,'event':'push','run_attempt':1,
              'status':'completed','conclusion':'failure' if bad==rid else 'success','path':wf,
              'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}
         rows=[]; logs=[]
@@ -68,8 +68,16 @@ def main():
     # implementation byte-for-byte; only the compact generation constants
     # change the consumed-generation exclusion.
     assert (root/'tools/modal_isolated_prepare.py').read_bytes()==l.git(root,'show',a.CREDIT_BASE+':tools/modal_isolated_prepare.py')
-    for path in ('tools/modal_offline_repo.py','tools/modal_compact_layer.py'):
-        assert (root/path).read_bytes()==l.git(root,'show',a.SIXTH_BASE+':'+path)
+    assert (root/'tools/modal_compact_layer.py').read_bytes()==l.git(root,'show',a.SIXTH_BASE+':tools/modal_compact_layer.py')
+    assert (root/'tools/modal_offline_repo.py').read_bytes()==l.git(root,'show',a.RUNTIME_LFS+':tools/modal_offline_repo.py')
+    for rejected in (a.TIMING_REVIEW,a.RUNTIME_DIAGNOSTIC,a.RUNTIME_GIT,a.RUNTIME_LFS_DIAGNOSTIC,a.RUNTIME_LFS):
+        reject(lambda:a.candidate(root,rejected))
+    # Bind the tested owning source into the existing sealed guest bundle.
+    from modal_compact_execution import source_bundle,seals
+    import hashlib
+    bundle=source_bundle(root/'tools')
+    assert bundle['modal_offline_repo.py']==l.git(root,'show',a.RUNTIME_LFS+':tools/modal_offline_repo.py')
+    assert seals(bundle)['modal_offline_repo.py']==hashlib.sha256(bundle['modal_offline_repo.py']).hexdigest()
     reject(lambda:l.main(['--once']))
     reject(lambda:l.main(['--admission-check']))
     class NoProvider:
@@ -94,7 +102,7 @@ def main():
                     'included_compute_usd':30,'monthly_limit_usd':30,'out_of_pocket_limit_usd':0}
         d={'schema':1,'reviewed_candidate':candidate,'review_run_id':1111,'review_job_id':2222,
            'production_activation_approved':True,'exclusive_workspace':True,'egress_metric':EGRESS_METRIC}
-        spec=(1111,2222,candidate,a.FINAL_WORKFLOW,a.FINAL_STEP,a.FINAL_MARKERS)
+        spec=(1111,2222,candidate,a.RUNTIME_FINAL_WORKFLOW,a.RUNTIME_FINAL_STEP,a.RUNTIME_FINAL_MARKERS)
         specs=(*a.PRIOR,spec)
         checkout(candidate)
         parent=commit(a.DECISION,d)
@@ -146,12 +154,12 @@ def main():
         badtx.state='bound'
         reject(lambda:badtx.finish({}))
         assert proof['authorization_sha']==current and proof['decision_sha']==parent and proof['candidate_sha']==candidate
-        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in (*a.EXTRA,*a.CREDIT_EXTRA)],1111):
+        for rid in (*[item[0] for item in a.PRIOR],*[item[0] for item in (*a.EXTRA,*a.CREDIT_EXTRA,*a.RUNTIME_EXTRA)],1111):
             reject(lambda:check(ev=evidence(specs,bad=rid)))
         # A successful two-job workflow must include both exact jobs, with
         # distinct job IDs and both original executable receipts.
         actual=evidence(specs)
-        for rid in (47464040993,47465131591,47466422655,47466422679,1111):
+        for rid in (47464040993,47465131591,47466422655,47466422679,47471440336,47472886525,47473297769,47473752738,47474025158,1111):
             key=ROOT+'runs/'+str(rid)
             wrong=json.loads(actual(key,1048576,0))|{'head_branch':BRANCH}
             reject(lambda:check(ev=lambda path,cap,end:json.dumps(wrong).encode() if path==key else actual(path,cap,end)))
@@ -224,5 +232,6 @@ def main():
         _,e,f,*_=setup(parent,over)
         reject(lambda:check(env=e,fetch=f))
     print(a.MARKERS[0],flush=True)
+    print('RUNTIME_EXACT_GUEST_SOURCE_BINDING_PASS; NO_PROVIDER_ACCESS',flush=True)
 
 if __name__=='__main__':main()

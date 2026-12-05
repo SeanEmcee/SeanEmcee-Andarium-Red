@@ -63,7 +63,7 @@ class RunEvidence:
     def __init__(self,run_id,source,workflow,names,deadline,fetch,*,branch=BRANCH):
         if type(run_id) is not int or run_id<=0 or not exact_sha(source):
             raise ValueError('exact reviewed Actions source and run required')
-        if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204'):
+        if branch not in (BRANCH,'review/modal-free-credit-feasibility-20261204','review/modal-runtime-scale-20261204'):
             raise ValueError('unreviewed evidence branch')
         self.run_id=run_id;self.source=source;self.workflow=workflow;self.branch=branch
         self.deadline=deadline;self.fetch=fetch

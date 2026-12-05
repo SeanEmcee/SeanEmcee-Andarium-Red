@@ -1,0 +1,31 @@
+name: Andarium Red - exact runtime admission integration
+on:
+  push:
+    branches: [review/modal-runtime-scale-20261204]
+    paths: ['.github/workflows/andarium-runtime-admission-review.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-runtime-scale-diagnostic
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.ref == 'refs/heads/review/modal-runtime-scale-20261204' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact runtime integration and preserved admission evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test ! -e docs/modal-compact-sixth-authorization.json
+          test ! -e docs/modal-compact-sixth-activation-decision.json
+          test ! -e docs/modal-compact-sixth-final-dashboard.json
+          timeout 70s sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python3 -B tools/test_modal_compact_conditional_admission.py
+          timeout 110s python3 -B tools/modal_compact_conditional_admission.py --historical
