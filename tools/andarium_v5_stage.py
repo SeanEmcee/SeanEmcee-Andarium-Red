@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "aa6ca9cf686021f5b170a2785ac88e0ccfe4eb1285b547f399db80235b28cb03"
+COMPILER_INDEX = "9680374382fd39702554132dbdce853a6fe76f6c364b632309e12994e1e65696"
 
 
 def compiler_bundle(root):
@@ -93,6 +93,19 @@ def compiler_bundle(root):
     # Only status is entirely read-only. Inventory and LFS keep the
     # batch boundaries that separate discovery from serial writes.
     edits = (
+        (b"        source=(payload_root/oid if source_layout=='sealed' else\n"
+         b"                payload_root/relative_project/name)\n"
+         b"        if not source.resolve(strict=True).is_relative_to(payload_root):\n"
+         b"            raise ValueError('LFS source escaped donor root')\n",
+         b"        from contextlib import nullcontext\n"
+         b"        from modal_v5_compile import retained_lfs_input\n"
+         b"        selected=(nullcontext(payload_root/oid) if source_layout=='sealed' else\n"
+         b"                  retained_lfs_input(guard,payload_root,relative_project,name,oid,size))\n"),
+        (b"                verify_payload(guard,source,oid,size,sink=sink)\n",
+         b"                with selected as source:\n"
+         b"                    if not source.resolve(strict=True).is_relative_to(payload_root):\n"
+         b"                        raise ValueError('LFS source escaped donor root')\n"
+         b"                    verify_payload(guard,source,oid,size,sink=sink)\n"),
         (b'    with closing(_project_batches(guard,expected,inspect)) as batches:\n'
          b'        for _ in batches:\n            guard.remaining()',
          b'    from modal_v5_compile import check_worktrees\n'

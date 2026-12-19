@@ -1,0 +1,48 @@
+name: Andarium V5 read-only retained Git LFS delivery check
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-lfs-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-v5-lfs-check
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '38c402e08417118378e4492e87194668e4ccd789' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check pinned inputs and original reader
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(git rev-parse HEAD^)" = 38c402e08417118378e4492e87194668e4ccd789
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD~2)" = b0ca53067c8a0965eb9b15add0b90d23c15e14c6
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-lfs-check.yml tools/andarium_v5_stage.py tools/modal_v5_compile.py tools/modal_v5_export.py tools/verify_v5_retained_lfs.py)"
+          test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
+          test "$(git rev-parse HEAD^:tools/modal_v5_compile.py)" = fff4f96e728f3c473cbb3f983665d188cffefb0e
+          mkdir "$RUNNER_TEMP/lfs-check"
+      - name: Compare original reader with private guest on a read-only donor using real Git LFS
+        run: |
+          set -euo pipefail
+          sudo unshare --net --mount --propagation private -- timeout -k 5s 120s \
+            env -i PATH=/usr/bin:/bin RUNNER_ENVIRONMENT="${{ runner.environment }}" \
+            python3 -I -S -B -u tools/verify_v5_retained_lfs.py "$RUNNER_TEMP/lfs-check"

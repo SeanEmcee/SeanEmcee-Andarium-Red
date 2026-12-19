@@ -136,7 +136,10 @@ if __name__ == '__main__':
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
-                if re.fullmatch(r'V5_REPO_TAG_COUNTS [0-9]{1,3} [0-9]{1,3}',s):
+                if re.fullmatch(r'V5_LFS_(?:PROJECT|PATH|OID) [0-9a-f]{64}|V5_LFS_INPUT (?:MEDIA|WORKTREE) [0-9]{1,11} (?:[0-9]{1,20}|ABSENT|NONFILE|UNKNOWN)',s):
+                    if len(diagnostics)<16:
+                        diagnostics.append(s)
+                elif re.fullmatch(r'V5_REPO_TAG_COUNTS [0-9]{1,3} [0-9]{1,3}',s):
                     if len(diagnostics)<16:
                         diagnostics.append(s)
                 elif re.fullmatch(r'V5_GIT_MARKER [0-9a-f]{64} [A-Z_]{1,24}|V5_INHERITED_LOCKS_ISOLATED [12]',s):

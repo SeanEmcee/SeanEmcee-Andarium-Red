@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,55 @@ MAX_SECONDS = 12000
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+@contextmanager
+def retained_lfs_input(guard, root, project, name, oid, size):
+    """Select one retained source using only the verified HEAD pointer.
+
+    Repo stores media separately from the checkout. Never follow donor Git
+    config or invoke Git on the donor. Only absence permits worktree use.
+    The caller streams once into a private temp, verifies and links it.
+    """
+    guard.remaining()
+    require(root.is_absolute() and os.statvfs(root).f_flag & os.ST_RDONLY,
+            'retained source donor must be a read-only filesystem')
+    require(project.parts and not project.is_absolute() and '..' not in project.parts
+            and name and not Path(name).is_absolute() and '..' not in Path(name).parts
+            and len(oid) == 64 and all(c in '0123456789abcdef' for c in oid),
+            'invalid retained media key')
+    media = (Path('.repo/projects') / (str(project) + '.git') /
+             'lfs/objects' / oid[:2] / oid[2:4] / oid)
+    kind = 'MEDIA'
+    observed = 'UNKNOWN'
+    try:
+        for kind, relative in (('MEDIA', media), ('WORKTREE', project / name)):
+            path = root
+            try:
+                for part in relative.parts:
+                    guard.remaining()
+                    path /= part
+                    info = path.lstat()
+                    require(not stat.S_ISLNK(info.st_mode), 'redirected retained LFS source')
+            except FileNotFoundError:
+                if kind == 'MEDIA':
+                    continue
+                observed = 'ABSENT'
+                raise
+            observed = str(info.st_size) if stat.S_ISREG(info.st_mode) else 'NONFILE'
+            require(stat.S_ISREG(info.st_mode) and info.st_size == size,
+                    'LFS object size or type mismatch')
+            require(os.statvfs(path).f_flag & os.ST_RDONLY, 'writable retained LFS input')
+            guard.remaining()
+            yield path
+            return
+    except Exception:
+        # Only bounded identifiers leave the private log, never payload or path.
+        print('V5_LFS_PROJECT', hashlib.sha256(os.fsencode(project)).hexdigest(), flush=True)
+        print('V5_LFS_PATH', hashlib.sha256(os.fsencode(project / name)).hexdigest(), flush=True)
+        print('V5_LFS_OID', oid, flush=True)
+        print('V5_LFS_INPUT', kind, size, observed, flush=True)
+        raise
 
 
 def pinned(path, digest):
