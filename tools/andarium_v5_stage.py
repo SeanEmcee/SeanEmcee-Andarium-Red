@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "5ce8bcadadaa979af23f85ae049578da3ef0c6079d51fa52f0d88d6e189c0bef"
+COMPILER_INDEX = "c795aaea33ea647ce23a5acd525f58ba3e4073b83b1f8bf55f784f9c6dd58862"
 
 
 def compiler_bundle(root):
@@ -93,6 +93,22 @@ def compiler_bundle(root):
     # Only status is entirely read-only. Inventory and LFS keep the
     # batch boundaries that separate discovery from serial writes.
     edits = (
+        (b'def lfs_entries(guard, project):\n',
+         b'def lfs_entries(guard, project, boundary=None):\n'
+         b'    from modal_v5_compile import RUST_PROJECT, RUST_DB, RUST_OID, verify_rust_db\n'
+         b'    rust = boundary is not None and project == boundary / RUST_PROJECT\n'
+         b'    if rust:\n'
+         b'        verify_rust_db(guard, project)\n'),
+        (b'    entries=lfs_entries(guard,project)\n',
+         b'    entries=lfs_entries(guard,project,boundary)\n'),
+        (b'        entries=lfs_entries(reader,project)\n',
+         b'        entries=lfs_entries(reader,project,aosp)\n'),
+        (b'        if guard.bytes+size>guard.limit:\n',
+         b'        if rust and name == RUST_DB:\n'
+         b'            if (oid,size) != (RUST_OID,1803816):\n'
+         b"                raise ValueError('Rust database pointer differs')\n"
+         b'            continue\n'
+         b'        if guard.bytes+size>guard.limit:\n'),
         (b"        source=(payload_root/oid if source_layout=='sealed' else\n"
          b"                payload_root/relative_project/name)\n"
          b"        if not source.resolve(strict=True).is_relative_to(payload_root):\n"

@@ -40,6 +40,45 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
+RUST_PROJECT = Path('external/rust/android-crates-io')
+RUST_DB = 'crates/android_bp/src/test_db.tar.xz'
+RUST_REV = '1f5e95cd6e996995023c9c0f7df0f15a8a43269e'
+RUST_TREE = '2be2b1ac05d90931df14fec03dd1f404a130335f'
+RUST_BLOB = '6cd15751549f23c20f7c6be31be3cf00a4d9aafe'
+RUST_OID = 'faa09385f32d8b3e4518c14384b52ef94f6430da5a838307a2e0af2940b89608'
+
+
+def verify_rust_db(guard, project):
+    """Android vendors the pointer bytes as an ordinary, checksummed crate file.
+
+    Git LFS lists this blob by content even though Android assigns no filter.
+    Verify it on both discovery and restored-source checks, without smudging.
+    """
+    from modal_offline_repo import read_bounded_file
+    guard.remaining()
+    def git(*args):
+        return guard.git(project, *args, cap=1024)
+
+    require(git('rev-parse', 'HEAD', 'HEAD^{tree}').splitlines() ==
+            [RUST_REV.encode(), RUST_TREE.encode()], 'Rust project revision differs')
+    require(git('ls-tree', 'HEAD', '--', RUST_DB) ==
+            f'100644 blob {RUST_BLOB}\t{RUST_DB}\n'.encode(), 'Rust database blob differs')
+    require(git('ls-files', '--stage', '--', RUST_DB) ==
+            f'100644 {RUST_BLOB} 0\t{RUST_DB}\n'.encode(), 'Rust database index differs')
+    for flags in (('--cached',), ()):
+        require(git('check-attr', *flags, '-z', 'filter', '--', RUST_DB) ==
+                RUST_DB.encode() + b'\0filter\0unspecified\0', 'Rust database filter differs')
+    data = git('cat-file', 'blob', 'HEAD:' + RUST_DB)
+    # crates/android_bp/.cargo-checksum.json pins these 132 bytes.
+    require(len(data) == 132 and hashlib.sha256(data).hexdigest() ==
+            'c15ed7810e0ca86946f20849b8d426b7cf2f8f838b70dde07f430a7cd729f667',
+            'Rust database checksum differs')
+    path = project / RUST_DB
+    require(path.resolve(strict=True) == path and read_bounded_file(path, len(data)) == data,
+            'Rust database worktree differs')
+    guard.remaining()
+
+
 @contextmanager
 def retained_lfs_input(guard, root, project, name, oid, size):
     """Select one retained source using only the verified HEAD pointer.
