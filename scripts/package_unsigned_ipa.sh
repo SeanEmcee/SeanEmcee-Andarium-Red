@@ -32,7 +32,7 @@ if [[ "$bundle" != dev.andarium.red || "$display" != "Andarium Red" ]]; then
   echo "ERROR: the app has upstream/unknown branding (bundle=$bundle, name=$display), not modified Andarium Red" >&2
   exit 1
 fi
-if [[ -z "$bundle" || -z "$executable" || "$platform" != iPhoneOS ]]; then
+if [[ -z "$bundle" || "$executable" != Andarium || "$platform" != iPhoneOS ]]; then
   echo "ERROR: not a real iPhoneOS app: $bundle / $platform" >&2
   exit 1
 fi
@@ -57,25 +57,18 @@ python3 "$(cd "$(dirname "$0")" && pwd)/verify_red_android17_guest.py" \
 
 mkdir -p "$outdir"
 outdir="$(cd "$outdir" && pwd)"
-staging="$(mktemp -d)"
-trap 'rm -rf "$staging"' EXIT
-mkdir -p "$staging/Payload"
-ditto "$app" "$staging/Payload/Andarium.app"
 name="AndariumRed-Android17-FullHost-Unsigned"
-(
-  cd "$staging"
-  ditto -c -k --sequesterRsrc --keepParent Payload "$outdir/$name.ipa"
-)
-unzip -tq "$outdir/$name.ipa" >/dev/null
-for entry in \
-  "Payload/Andarium.app/Info.plist" \
-  "Payload/Andarium.app/andarium-system/release-manifest.json" \
-  "Payload/Andarium.app/andarium-system/guest/system.img"; do
-  if ! unzip -Z1 "$outdir/$name.ipa" | grep -Fxq "$entry"; then
-    echo "ERROR: missing packaged Red payload: $entry" >&2
-    exit 1
-  fi
-done
+if [[ -e "$outdir/$name.txt" || -L "$outdir/$name.txt" ]]; then
+  echo "ERROR: preserving existing IPA receipt" >&2
+  exit 1
+fi
+python3 -I -B - "$(cd "$(dirname "$0")" && pwd)" "$app" "$outdir/$name.ipa" <<'PYTHON'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from andarium_v5_archive import package
+package(Path(sys.argv[2]), Path(sys.argv[3]))
+PYTHON
 {
   echo "App: Andarium Red (modified full iPhoneOS host)"
   echo "Bundle identifier: $bundle"
