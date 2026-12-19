@@ -9,8 +9,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from modal_compact_credit_budget import number, observation, validate_observation
 
-NAME = 'andarium-v5-a0cb31d-1001'
-MARKERS = ('V5_COMMIT_READ','V5_LFS_INPUT','LOCAL_SEALED_LFS_DELIVERED_BYTES','V5_INHERITED_LOCKS_ISOLATED','V5_GIT_MARKER','V5_DETACHED_HEADS_VERIFIED','V5_DETACHED_HEADS_PRESERVED',
+NAME = 'andarium-v5-18121ed-1001'
+MARKERS = ('V5_NETWORK PROBE FALLBACK','V5_TUNNELS_INIT_ONLY','V5_NETWORK PROBE PASS','V5_NETWORK CHILD PASS','V5_NETWORK INSIDE PASS',
+           'V5_COMMIT_READ','V5_LFS_INPUT','LOCAL_SEALED_LFS_DELIVERED_BYTES','V5_INHERITED_LOCKS_ISOLATED','V5_GIT_MARKER','V5_DETACHED_HEADS_VERIFIED','V5_DETACHED_HEADS_PRESERVED',
            'V5_REPO_TAG_COUNTS','V5_REPO_SYNC_EXIT',
            'V5_REPO_EVENT_PASS','V5_REPO_SYNC_BEGIN','V5_REPO_SYNC_PASS',
            'V5_PROJECT_CHECKOUT_VERIFIED','V5_PROJECT_CHECKOUT_PRESENT','V5_COMPILER_STARTED','ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS',
@@ -112,10 +113,9 @@ def main(modal):
     check()
     sb=modal.Sandbox.from_name('andarium-red-snapshot-validation',NAME,environment_name='main')
     import re
-    from andarium_v5_cold import HISTORY
+    from andarium_v5_net import HISTORY
     writer=sb.object_id
-    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer not in HISTORY
-            and writer=='sb-01MA74ACZDVPCSGHXYWA3TKNWJ')
+    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer not in HISTORY)
     print('CORRECTED_WRITER',writer,flush=True)
     if sb.poll() is not None:
         print('WRITER_ENDED')
