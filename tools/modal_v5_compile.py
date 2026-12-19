@@ -633,12 +633,66 @@ def capacity(path):
             s.f_bavail * s.f_frsize >= 300 * GIB, "insufficient executable scratch space")
 
 
+# Linux can create fallback tunnels even in a fresh network namespace.
+# This inventory is for diagnosis only. No extra interface passes the gate.
+FALLBACK_DEVICES = frozenset(('tunl0', 'gre0', 'gretap0', 'erspan0', 'sit0',
+                              'ip6tnl0', 'ip6gre0', 'ip6gretap0', 'ip6erspan0'))
+
+
+def network_identity():
+    ns = os.stat('/proc/self/ns/net')
+    return f'{ns.st_dev}-{ns.st_ino}'
+
+
+def network_status(proc, interfaces, routes4, routes6):
+    names = [row.partition(':')[0].strip() for row in proc.splitlines()[2:] if row.strip()]
+    actual = [name for _, name in interfaces]
+    if len(set(names)) != len(names) or sorted(names) != sorted(actual):
+        return 'INVENTORY'
+    if 'lo' not in names:
+        return 'NO_LOOPBACK'
+    if (any(row.split()[:1] != ['lo'] for row in routes4.splitlines()[1:] if row.strip()) or
+            any(row.split()[-1:] != ['lo'] for row in routes6.splitlines() if row.strip())):
+        return 'ROUTE'
+    extra = set(names) - {'lo'}
+    if extra:
+        return 'FALLBACK' if extra <= FALLBACK_DEVICES else 'EXTRA'
+    return 'PASS'
+
+
+def verify_network(stage, parent):
+    import socket
+    require(stage in ('PROBE', 'CHILD', 'INSIDE'), 'network stage')
+    here = network_identity()
+    require(os.getpid() == 1 and os.geteuid() == 0 and parent and here != parent,
+            'private network namespace required')
+    net = Path('/proc/self/net')
+    ipv6 = net / 'ipv6_route'
+    interfaces = socket.if_nameindex()
+    state = network_status((net / 'dev').read_text(), interfaces, (net / 'route').read_text(),
+                           ipv6.read_text() if ipv6.exists() else '')
+    require(here == network_identity(), 'network namespace changed')
+    print('V5_NETWORK', stage, state, len(interfaces), flush=True)
+    require(state == 'PASS', 'network isolation missing')
+    return here
+
+
+def probe_network(deadline):
+    # Test the same unshare flags before the expensive read-only checkout.
+    end = min(deadline, monotonic() + 20)
+    subprocess.run(['unshare', '--mount', '--net', '--pid', '--fork', '--kill-child=SIGKILL',
+                    '--propagation', 'private', '--mount-proc', sys.executable, '-B',
+                    str(Path(__file__).resolve()), '--network-probe'], check=True,
+                   env=prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end),
+                                   'ANDARIUM_PARENT_NET': network_identity()},
+                   stdin=subprocess.DEVNULL, timeout=remaining(end))
+
+
 def compile_inside(end):
     require(os.getpid() == 1 and os.geteuid() == 0 and
             0 < remaining(end) <= MAX_SECONDS, "isolated compiler required")
-    devices = Path('/proc/net/dev').read_text().splitlines()[2:]
-    require({x.split(':')[0].strip() for x in devices} == {'lo'},
-            "network isolation missing")
+    require(verify_network('INSIDE', os.environ['ANDARIUM_PARENT_NET']) ==
+            os.environ['ANDARIUM_CHILD_NET'], 'compiler network namespace changed')
     out = CANDIDATE / 'out'
     for path in (out, PRODUCT):
         capacity(path)
@@ -699,6 +753,8 @@ def child(end, deps, donor):
         subprocess.run(['mount', *args], check=True, timeout=remaining(end))
 
     mount('-t', 'proc', '-o', 'nosuid,nodev,noexec', 'proc', real_directory(ROOT / 'proc'))
+    parent_net = os.environ['ANDARIUM_PARENT_NET']
+    child_net = verify_network('CHILD', parent_net)
     dev = real_directory(ROOT / 'dev')
     for name in ('null', 'zero', 'random', 'urandom'):
         (dev / name).touch(exist_ok=False)
@@ -709,12 +765,14 @@ def child(end, deps, donor):
     (dev / 'shm').mkdir(exist_ok=True)
     mount('-t', 'tmpfs', '-o', 'nosuid,nodev,size=256m,mode=1777', 'tmpfs', real_directory(dev / 'shm'))
     cmd = ['chroot', str(ROOT), '/usr/bin/setpriv',
-           '--bounding-set=-sys_admin,-sys_chroot,-sys_ptrace,-sys_rawio,-mknod',
+           '--bounding-set=-sys_admin,-sys_chroot,-sys_ptrace,-sys_rawio,-mknod,-net_admin,-net_raw',
            '--no-new-privs', '/bin/bash', '-euc',
            'bash /andarium-tools/modal_offline_host.sh /inputs/host "$1"; '
            'exec python3 -B /andarium-tools/modal_v5_compile.py --inside',
            'andarium', prep.HOST_SEAL]
-    os.execvpe(cmd[0], cmd, prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end)})
+    os.execvpe(cmd[0], cmd, prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end),
+                                      'ANDARIUM_PARENT_NET': parent_net,
+                                      'ANDARIUM_CHILD_NET': child_net})
 
 
 def compile_detached(ident, root_input, deps, donor, deadline):
@@ -755,7 +813,8 @@ def compile_detached(ident, root_input, deps, donor, deadline):
         cmd = ['unshare', '--mount', '--net', '--pid', '--fork', '--kill-child=SIGKILL',
                '--propagation', 'private', sys.executable, '-B', __file__, '--child', str(deps), str(donor)]
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True,
-                             env=prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end)})
+                             env=prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end),
+                                             'ANDARIUM_PARENT_NET': network_identity()})
         try:
             require(p.wait(timeout=remaining(end)) == 0, 'compiler failed')
         finally:
@@ -790,6 +849,7 @@ def build_from_retained(deadline):
     # This is local exclusion only. External single-use ownership is mandatory.
     Path('/andarium-v5-compiler-consumed').touch(mode=0o600, exist_ok=False)
     capacity(Path('/'))
+    probe_network(deadline)
     origin = real_directory(Path('/andarium-input-stage'))
     require(origin.stat().st_dev == Path('/').stat().st_dev and not mounted(origin) and
             {p.name for p in origin.iterdir()} == {'objects'}, 'unexpected input staging')
@@ -845,7 +905,9 @@ def build_from_retained(deadline):
 if __name__ == '__main__':
     cutoff = float(os.environ['ANDARIUM_PHASE_DEADLINE'])
     require(math.isfinite(cutoff) and 0 < remaining(cutoff) <= MAX_SECONDS, 'invalid cutoff')
-    if sys.argv[1:] == ['--inside']:
+    if sys.argv[1:] == ['--network-probe']:
+        verify_network('PROBE', os.environ['ANDARIUM_PARENT_NET'])
+    elif sys.argv[1:] == ['--inside']:
         compile_inside(cutoff)
     elif len(sys.argv) == 4 and sys.argv[1] == '--child':
         child(cutoff, Path(sys.argv[2]), Path(sys.argv[3]))

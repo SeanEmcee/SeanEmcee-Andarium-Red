@@ -136,7 +136,10 @@ if __name__ == '__main__':
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
-                if re.fullmatch(r'V5_COMMIT_READ (?:TIMEOUT|EXIT|OSERROR) [0-9a-f]{64}',s):
+                if re.fullmatch(r'V5_NETWORK (?:PROBE|CHILD|INSIDE) (?:PASS|INVENTORY|NO_LOOPBACK|ROUTE|FALLBACK|EXTRA) [0-9]{1,5}',s):
+                    if len(diagnostics)<16:
+                        diagnostics.append(s)
+                elif re.fullmatch(r'V5_COMMIT_READ (?:TIMEOUT|EXIT|OSERROR) [0-9a-f]{64}',s):
                     if len(diagnostics)<16:
                         diagnostics.append(s)
                 elif re.fullmatch(r'V5_LFS_(?:PROJECT|PATH|OID) [0-9a-f]{64}|V5_LFS_INPUT (?:MEDIA|WORKTREE) [0-9]{1,11} (?:[0-9]{1,20}|ABSENT|NONFILE|UNKNOWN)',s):
