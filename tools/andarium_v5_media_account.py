@@ -42,7 +42,10 @@ def report():
         exact = True
         while start < finish:
             until = min(finish,start+timedelta(days=7))
-            for row in app.sandboxes.stats(since=start,until=until):
+            # The SDK accepts whole-hour boundaries. Leave the current
+            # interval open as in the V5 IPC observer.
+            args = {} if until > end else {'until': until}
+            for row in app.sandboxes.stats(since=start, **args):
                 values = tuple(row.cost_by_resource.values())
                 require(values and all(type(x) is D and x.is_finite() and 0<=x<=30
                             for x in (row.cost,)+values),'invalid price')
