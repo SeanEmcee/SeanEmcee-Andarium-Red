@@ -16,7 +16,7 @@ def report():
     t = datetime(2026,12,19,11,tzinfo=timezone.utc)
     end = t.replace(hour=12)
     stop = t.replace(hour=13)
-    require(stop <= datetime.now(timezone.utc) < end.replace(hour=14)
+    require(stop <= datetime.now(timezone.utc) < end.replace(hour=20)
             and modal.__version__=='1.6.4' and os.environ['MODAL_ENVIRONMENT']=='main','scope')
     ws = modal.Workspace.from_context()
     ws.hydrate()
@@ -27,7 +27,7 @@ def report():
         used = finance.number(obs['compute_upper'])
         require(finance.number(obs['gross']) <= 30 and used <= 30 and
                 abs(used+finance.number(obs['adjustments']['Credits'])) <= D('.02'),'exposure')
-        print('DEPLOYED',finance.number(obs['resources']['Deployed Apps']),
+        print('GROSS',obs['gross'],'DEPLOYED',finance.number(obs['resources']['Deployed Apps']),
               'CREDITS_APPLIED',-finance.number(obs['adjustments']['Credits']),
               'UPPER',used,flush=True)
         return used
@@ -71,6 +71,20 @@ def report():
     match = [r.cost for r in rows if r.object_id == sid]
     require(all(type(v) is D and v.is_finite() and v >= 0 for v in match),'bad price')
     print('BUILDER_COST',sum(match,D(0)) if match else 'UNAVAILABLE','ROWS',len(rows))
+    # The reporting API can roll up Sandboxes under the app. Compare
+    # the two scopes without emitting names, tags or unrelated object IDs.
+    def breakdown(period, items):
+        groups = dict(APP=D(0), WRITERS=D(0), VOLUME=D(0), OTHER=D(0))
+        for row in items:
+            require(type(row.cost) is D and row.cost.is_finite() and row.cost >= 0, 'invalid cost')
+            group = ('APP' if row.object_id == app.object_id else
+                     'WRITERS' if row.object_id in (sid,'sb-01MA7380VB77GH4R3AXSZDG23W') else
+                     'VOLUME' if row.object_id.startswith('vo-') else 'OTHER')
+            groups[group] += row.cost
+        print('REPORT',period,*[f'{key}={value}' for key,value in groups.items()],flush=True)
+    breakdown('HOUR',rows)
+    breakdown('CYCLE',ws.billing.report(start=first,end=now.replace(minute=0,second=0,microsecond=0),
+                                       resolution='h'))
     used = read()
     require(not list(modal.Sandbox.list()),'concurrent activity')
     print('IDLE_ZERO_BILLED_ANCILLARY_COVERED','WORKSPACE_UPPER',used,flush=True)
@@ -85,8 +99,7 @@ def report():
             'open-hour app reading changed')
     settled=(b and c and abs(used-current)<D('.01') and used==initial and
              (not match or abs(sum(match,D(0))-increase)<D('.01')))
-    if not settled:
-        exposure=max(exposure,D('11.63')-before)
+    exposure=max(exposure,D('11.63')-before)
     require(0 < exposure <= D('10.71594500'),'uncovered exposure')
     debit=exposure.quantize(D('.01'),rounding=ROUND_CEILING)
     print('APP_DELTA',increase,'WORKSPACE_DELTA',used-before,'UPPER_DEBIT',debit,

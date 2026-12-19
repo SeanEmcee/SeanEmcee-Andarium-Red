@@ -1,4 +1,4 @@
-name: Andarium V5 reconcile the closed 12 UTC hour and report the a0cb31d delta
+name: Andarium V5 compare workspace and app reports after settlement
 on:
   push:
     branches: [build/andarium-v5-guest-20261218]
@@ -17,7 +17,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == 'af05bc7c6c9781ac8b1bf261d94363b4c1c0fa51' &&
+      github.event.before == '7b81be0a1d47c7936fa6148c869980b5dc22c541' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: ubuntu-24.04
     timeout-minutes: 19
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = af05bc7c6c9781ac8b1bf261d94363b4c1c0fa51
+          test "$(git rev-parse HEAD^)" = 7b81be0a1d47c7936fa6148c869980b5dc22c541
           test "$(git hash-object tools/modal_compact_credit_budget.py)" = 7456db15310229a7167f2b3b9cdd1bfbd0cf9079
           test "$(git hash-object tools/modal_qualification_admission.py)" = 7a1ce099c0ad91eea3a50c3844376dc2e9b52c74
           test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
