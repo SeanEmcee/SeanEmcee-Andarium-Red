@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "c795aaea33ea647ce23a5acd525f58ba3e4073b83b1f8bf55f784f9c6dd58862"
+COMPILER_INDEX = "babc879f137909532f1d50931b40adb7e154316e453d0bc07c7b7e1b15f04cd8"
 
 
 def compiler_bundle(root):
@@ -83,7 +83,19 @@ def compiler_bundle(root):
     files[name] = files[name].replace(bootstrap,
         b'        from modal_v5_compile import verify_sync_ipc\n'
         b'        verify_sync_ipc()\n' + bootstrap)
-    # V5 gets 21 cores. Process 16 read-only operations at once and drain
+    # Keep the original verifier intact outside the sealed V5 guest.
+    verifier = 'modal_restored_base_verify.py'
+    original = files[verifier]
+    lookup = b"        if git(path, 'cat-file', '-t', revision, timeout=remaining()) != 'commit':"
+    if (hashlib.sha256(original).hexdigest() !=
+            'cc279e252f86c6b392dcd8043d38b2be49fc90189e8b9a0ef2087ad000e013d7'
+            or original.count(lookup) != 1):
+        raise ValueError('base verifier changed')
+    files[verifier] = original.replace(lookup,
+        b'        from modal_v5_compile import pinned_commit_type\n'
+        b"        if pinned_commit_type(git, path, name, revision, deadline) != 'commit':")
+    compile(files[verifier], verifier, 'exec')
+    # Process 16 read-only operations at once and drain
     # the entire window before any serial import or LFS materialization.
     # This leaves the original four-reader compact path unchanged.
     repo = 'modal_offline_repo.py'

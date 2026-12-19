@@ -40,6 +40,25 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
+def pinned_commit_type(git, path, name, revision, deadline):
+    """Check a cold image read once, within the enclosing verification deadline."""
+    limit = 120
+    if deadline is not None:
+        limit = min(300 if path == LOWER / name else 120, remaining(deadline))
+    try:
+        return git(path, 'cat-file', '-t', revision, timeout=limit)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            reason = 'TIMEOUT'
+        elif isinstance(exc, subprocess.CalledProcessError):
+            reason = 'EXIT'
+        else:
+            reason = 'OSERROR'
+        print('V5_COMMIT_READ', reason, hashlib.sha256(os.fsencode(name)).hexdigest(),
+              flush=True)
+        raise
+
+
 RUST_PROJECT = Path('external/rust/android-crates-io')
 RUST_DB = 'crates/android_bp/src/test_db.tar.xz'
 RUST_REV = '1f5e95cd6e996995023c9c0f7df0f15a8a43269e'
@@ -777,7 +796,8 @@ def build_from_retained(deadline):
     reject_nested(origin)
     retained = readonly_mount(guest.RETAINED)
     reject_nested(guest.RETAINED)
-    cutoff = min(deadline - 120, monotonic() + 240)
+    # Allow for cold source image reads without extending the VM or cleanup deadline.
+    cutoff = min(deadline - 120, monotonic() + 600)
     remaining(cutoff)
     prep.PACK_INPUT.mkdir(mode=0o700)
     run(cutoff, 'mount', '--bind', str(origin), str(prep.PACK_INPUT))
