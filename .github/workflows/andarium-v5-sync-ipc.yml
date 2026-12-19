@@ -1,0 +1,46 @@
+name: Andarium V5 isolated Repo semaphore regression
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-sync-ipc.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-v5-sync-ipc
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '4769c81774ef0ea45cd4d1e45dd98fbcd635c533' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check pinned root verifier and exact changes
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 4769c81774ef0ea45cd4d1e45dd98fbcd635c533
+          test "$(git hash-object tools/modal_clean_host_root.py)" = 3290ea2ea53e615b9b00b8c23f430fb75cb807ab
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-sync-ipc.yml tools/andarium_v5_stage.py tools/modal_v5_compile.py tools/verify_v5_sync_ipc.py)"
+          test -z "${MODAL_TOKEN_ID:-}${MODAL_TOKEN_SECRET:-}"
+      - name: Authenticate original Debian filesystem from the public digest chain
+        run: timeout 125s python3 -B tools/modal_clean_host_root.py acquire --root "$RUNNER_TEMP/base" --seconds 110
+      - name: Test the Repo event before and after private shared memory setup
+        run: |
+          set -euo pipefail
+          timeout -k 5s 145s sudo unshare --mount --net --pid --fork --mount-proc --propagation private --kill-child=SIGKILL python3 -B "$PWD/tools/verify_v5_sync_ipc.py" "$RUNNER_TEMP/base" "$RUNNER_TEMP/chroot"
+          test ! -e "$RUNNER_TEMP/chroot/dev/shm" || ! mountpoint -q "$RUNNER_TEMP/chroot/dev/shm"

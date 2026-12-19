@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "cdd6b8252aed0633c48d78df1ce8ef8579dad7ad7d199c434c39027010bfd462"
+COMPILER_INDEX = "9efee38ac731d8d1705a9d1b9340529fddb34e0939345d5a8de46d4b62d1495e"
 
 
 def compiler_bundle(root):
@@ -74,8 +74,15 @@ def compiler_bundle(root):
             'a21f679dcfe7b63af1c0def419b0829c8b9cafac4d54ba4367c0efe415d763dd'
             or old.count(anchor) != 1):
         raise ValueError('private setup changed')
-    files[name] = old.replace(anchor, b'    from modal_v5_compile import mount_worktree\n'
-                              b'    mount_worktree(hostroot, end)\n' + anchor)
+    files[name] = old.replace(anchor, b'    from modal_v5_compile import mount_worktree, mount_sync_shm\n'
+                              b'    mount_worktree(hostroot, end)\n'
+                              b'    mount_sync_shm(hostroot, end)\n' + anchor)
+    bootstrap = b'        install_kernel(DEPS/'
+    if files[name].count(bootstrap) != 1:
+        raise ValueError('private producer bootstrap changed')
+    files[name] = files[name].replace(bootstrap,
+        b'        from modal_v5_compile import verify_sync_ipc\n'
+        b'        verify_sync_ipc()\n' + bootstrap)
     # V5 gets 32 cores. Process 16 read-only operations at once and drain
     # the entire window before any serial import or LFS materialization.
     # This leaves the original four-reader compact path unchanged.

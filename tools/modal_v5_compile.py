@@ -191,6 +191,35 @@ def stage_worktree(guard, root, work):
     return True
 
 
+def mount_sync_shm(hostroot, end):
+    """Private POSIX semaphore storage for Repo sync, only before chroot."""
+    require(os.getpid()==1 and os.geteuid()==0, 'private preparation namespace required')
+    shm = real_directory(real_directory(hostroot)/'dev')/'shm'
+    shm.mkdir(exist_ok=True)
+    real_directory(shm)
+    require(not mounted(shm) and not any(shm.iterdir()), 'occupied shared memory')
+    subprocess.run(['mount','-t','tmpfs','-o','nosuid,nodev,noexec,size=16m,mode=1777',
+                    'tmpfs',str(shm)],check=True,timeout=remaining(end))
+    st = os.statvfs(shm)
+    flags = os.ST_NODEV | os.ST_NOSUID | os.ST_NOEXEC
+    require(mounted(shm) and st.f_flag & flags == flags and not st.f_flag & os.ST_RDONLY
+            and 0 < st.f_blocks * st.f_frsize <= 16*1024**2
+            and shm.stat().st_dev!=shm.parent.stat().st_dev
+            and (shm.stat().st_mode & 0o7777)==0o1777, 'private tmpfs verification')
+
+
+def verify_sync_ipc():
+    """Exercise the exact primitive required by both Repo sync strategies."""
+    import multiprocessing
+    event = multiprocessing.get_context('fork').Event()
+    require(not event.is_set(), 'unexpected initial event')
+    event.set()
+    require(event.wait(0), 'shared sync event failed')
+    event.clear()
+    require(not event.is_set(), 'shared sync event did not clear')
+    print('V5_REPO_EVENT_PASS',flush=True)
+
+
 def mount_worktree(hostroot, end):
     import modal_offline_repo as repo
     require(os.getpid()==1 and os.geteuid()==0, 'private namespace required')
