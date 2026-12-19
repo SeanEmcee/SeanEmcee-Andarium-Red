@@ -30,7 +30,8 @@ def ordinal(entry):
     import hashlib,xml.etree.ElementTree as ET
     base='/work/aosp17/'
     cwd=os.readlink(entry/'cwd')
-    if not cwd.startswith(base):return 0
+    if base not in cwd:return 0
+    cwd=base+cwd.split(base,1)[1]
     filename=entry/'root/work/companions/Kernarium/android/lineage-24/metadata/base-manifest.xml'
     with filename.open('rb') as f:
         data=f.read(2097153)
