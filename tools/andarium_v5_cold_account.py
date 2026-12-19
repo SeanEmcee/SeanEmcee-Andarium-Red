@@ -77,7 +77,7 @@ def report():
         groups = dict(APP=D(0), WRITERS=D(0), VOLUME=D(0), OTHER=D(0))
         for row in items:
             require(type(row.cost) is D and row.cost.is_finite() and row.cost >= 0, 'invalid cost')
-            group = ('APP' if row.object_id == app.object_id else
+            group = ('APP' if row.object_id == app.app_id else
                      'WRITERS' if row.object_id in (sid,'sb-01MA7380VB77GH4R3AXSZDG23W') else
                      'VOLUME' if row.object_id.startswith('vo-') else 'OTHER')
             groups[group] += row.cost
