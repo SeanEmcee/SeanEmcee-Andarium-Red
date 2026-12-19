@@ -136,7 +136,10 @@ if __name__ == '__main__':
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
-                if re.fullmatch(r'V5_REPO_SYNC_EXIT -?[0-9]{1,3}',s):
+                if re.fullmatch(r'V5_REPO_TAG_COUNTS [0-9]{1,3} [0-9]{1,3}',s):
+                    if len(diagnostics)<16:
+                        diagnostics.append(s)
+                elif re.fullmatch(r'V5_REPO_SYNC_EXIT -?[0-9]{1,3}',s):
                     if len(diagnostics) >= 16:
                         continue
                     diagnostics.append(s.replace(' -',' SIGNAL ') if ' -' in s else s)
@@ -147,6 +150,14 @@ if __name__ == '__main__':
                     events.append(s)
                 elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|V5_REPO_|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
                     events.append(re.match('[A-Z_0-9]+', s)[0][:90])
+                elif 'ManifestInvalidRevisionError' in s:
+                    events.append('REPO_INVALID_REVISION')
+                elif 'Cannot checkout ' in s:
+                    events.append('REPO_CHECKOUT_FAILED')
+                elif 'unable to create thread' in s or "can't start new thread" in s:
+                    events.append('REPO_THREAD_FAILED')
+                elif 'unable to access' in s or 'transport' in s and 'not allowed' in s:
+                    events.append('REPO_ACCESS_FAILED')
                 elif m := re.match(r'File ".*/(modal_[a-z0-9_]+\.py)", line (\d+)', s):
                     events.append('FRAME ' + ' '.join(m.groups()))
                 elif m := re.fullmatch(r'ValueError: dirty source project: ([A-Za-z0-9_./+-]{1,256})',s):

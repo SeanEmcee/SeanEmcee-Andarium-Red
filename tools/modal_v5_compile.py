@@ -4,6 +4,7 @@ No provider client, credential, publication, allocation or budget release.
 The outer controller owns the shorter absolute deadline, kill and cleanup.
 Never use the previous compact-attempt entry point for compilation.
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -189,6 +190,105 @@ def stage_worktree(guard, root, work):
     (work/'.git').symlink_to(os.path.relpath(gd,project),target_is_directory=True)
     print('V5_PROJECT_CHECKOUT_VERIFIED',count,total,'MISSING',count-present,flush=True)
     return True
+
+
+def tag_extension(base, effective):
+    """Bind the exact pinned projects to commits even without local tag refs."""
+    import xml.etree.ElementTree as ET
+    from modal_existing_input_evidence import pins
+    from modal_offline_repo import manifest_map
+    expected = pins(base)
+    require(set(manifest_map(effective)) == set(expected), 'manifest project set')
+    def rows(raw):
+        xml = ET.fromstring(raw)
+        remotes = {r.get('name'):r.get('revision') for r in xml.findall('remote')}
+        default = xml.find('default')
+        result = {}
+        for p in xml.iter('project'):
+            name = p.get('name')
+            path = p.get('path') or name
+            remote = p.get('remote') or default.get('remote')
+            rev = p.get('revision') or remotes[remote] or default.get('revision')
+            files = tuple((f.tag,f.get('src'),f.get('dest')) for f in p)
+            result[path] = ((name,remote,files),rev,p.get('upstream'))
+        return result
+    targets = rows(base)
+    entries = rows(effective)
+    xml = ET.Element('manifest')
+    tags = {}
+    for path, commit in sorted(expected.items()):
+        identity, _, tag = targets[path]
+        actual, rev, _ = entries[path]
+        require(actual==identity, 'changed project identity or copy/link rule')
+        if tag and tag.startswith('refs/tags/'):
+            require(rev==tag, 'tag expression changed')
+            tags[path] = (tag,commit)
+            ET.SubElement(xml,'extend-project',{'name':identity[0],'path':path,
+                'base-rev':tag,'revision':commit,'upstream':tag,'dest-branch':tag})
+        else:
+            require(rev==commit,'non-tag revision changed')
+    require(len(tags)==950, 'unexpected tag count')
+    return ET.tostring(xml,encoding='utf-8',xml_declaration=True)+b'\n',tags
+
+
+def verify_local_tag(guard, project, tag, commit):
+    """A missing name is permissible only for the verified pinned commit."""
+    require(guard.git(project,'rev-parse','--verify','HEAD').strip()==commit.encode(),
+            'worktree moved before local sync')
+    with tempfile.TemporaryFile() as errors:
+        result=subprocess.run(['git','show-ref','--verify','--quiet',tag],cwd=project,
+                env=guard.env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                stderr=errors,timeout=guard.remaining())
+        require(not errors.tell() and result.returncode in (0,1),'tag lookup failed')
+    guard.remaining()
+    if result.returncode==0:
+        require(guard.git(project,'--no-replace-objects','rev-parse','--verify',
+                          tag+'^{commit}').strip()==commit.encode(),'conflicting local tag')
+        return True
+    return False
+
+
+@contextmanager
+def pinned_tag_view(guard, aosp, base, repo):
+    """Temporary Repo overlay only on the disposable source candidate."""
+    from modal_existing_input_evidence import pins
+    from modal_offline_repo import manifest_map
+    before=repo('manifest')
+    content,tags=tag_extension(base,before)
+    present=0
+    for path,(tag,commit) in tags.items():
+        present+=verify_local_tag(guard,real_directory(aosp/path),tag,commit)
+    print('V5_REPO_TAG_COUNTS',present,len(tags)-present,flush=True)
+    with temporary_revisions(aosp,content):
+        require(manifest_map(repo('manifest'))==pins(base),'effective sync revisions differ')
+        yield
+    require(repo('manifest')==before,'manifest rollback failed')
+
+
+@contextmanager
+def temporary_revisions(aosp, content):
+    from modal_offline_repo import read_bounded_file, CAP
+    local=real_directory(aosp/'.repo/local_manifests')
+    original=local/'pin.xml'
+    raw=read_bounded_file(original,CAP)
+    require(set(local.iterdir())=={original},'unexpected manifest fragment')
+    extra=local/'v5-offline-tags.xml'
+    out=extra.open('xb')
+    identity=os.fstat(out.fileno())
+    complete=False
+    try:
+        with out:
+            require(out.write(content)==len(content),'manifest write')
+        complete=True
+        require(read_bounded_file(extra,CAP)==content,'extension readback')
+        yield
+    finally:
+        require(os.path.samestat(identity,extra.lstat()) and
+                (not complete or read_bounded_file(extra,CAP)==content),
+                'extension changed')
+        extra.unlink()
+        require(set(local.iterdir())=={original} and read_bounded_file(original,CAP)==raw,
+                'manifest changed during sync')
 
 
 def check_worktrees(guard, paths, inspect):
