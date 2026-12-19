@@ -9,8 +9,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from modal_compact_credit_budget import number, observation, validate_observation
 
-WRITER = 'sb-01MA65TYJYSVX0NG2T1CHHK9K8'
-MARKERS = ('GUEST_PREFLIGHT_PINNED_PROJECTS_PASS','ACTUAL_MODAL_MOUNT_AND_CAPACITY_PREFLIGHT_PASS',
+NAME = 'andarium-v5-540fdd2-1001'
+MARKERS = ('V5_PROJECT_CHECKOUT_VERIFIED','V5_PROJECT_CHECKOUT_PRESENT','V5_COMPILER_STARTED','ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS',
+           'GUEST_PREFLIGHT_INPUT_RECEIPTS_PASS','GUEST_PREFLIGHT_PINNED_PROJECTS_PASS','ACTUAL_MODAL_MOUNT_AND_CAPACITY_PREFLIGHT_PASS',
            'ACTUAL_OFFLINE_PINNED_KERNEL_DELIVERY_PASS','V5_PROJECT_INPUT_PASS',
            'PINNED_GIT_INVENTORY_BEGIN','PINNED_GIT_BLOBS','RETAINED_GIT_BLOB_DELIVERY_PASS',
            'OFFLINE_RETAINED_GIT_BYTES_DELIVERED','OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',
@@ -84,12 +85,15 @@ def main(modal):
         obs=validate_observation(observation(w.billing.summary(cycle='2026-12')))
         require(number(obs['billed'])==0 and number(obs['gross'])<30 and number(obs['compute_upper'])<23.32)
     check()
-    sb=modal.Sandbox.from_id(WRITER)
-    require(sb.object_id==WRITER)
+    sb=modal.Sandbox.from_name('andarium-red-snapshot-validation',NAME,environment_name='main')
+    import re
+    writer=sb.object_id
+    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer!='sb-01MA65TYJYSVX0NG2T1CHHK9K8')
+    print('CORRECTED_WRITER',writer,flush=True)
     if sb.poll() is not None:
         print('WRITER_ENDED')
         return
-    require([s.object_id for s in modal.Sandbox.list()]==[WRITER])
+    require([s.object_id for s in modal.Sandbox.list()]==[writer])
     p=sb.exec('python3','-I','-B','-S','-c',PROGRAM,json.dumps([MARKERS,PROCS,PHASES]),timeout=22)
     result=''
     for item in p.stdout:
