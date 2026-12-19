@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "3c83827e1d3286c91462dc057a37c2ec42c4d27d1fa94d196f98217a066d06de"
+COMPILER_INDEX = "d825f69d28fbd1f52888938925f35e2455b91a5cdc1b2e2b289c94947a6429b6"
 
 
 def compiler_bundle(root):

@@ -317,6 +317,115 @@ def check_worktrees(guard, paths, inspect):
     require(completed==len(paths), 'incomplete status review')
 
 
+# The live rejection matched this exact manifest path and revision. Only
+# inherited lock files in the untouched disposable view can be isolated.
+GRPC_PATH = 'external/grpc-grpc'
+GRPC_REV = 'a7112f326a9df61597d1bfdbdad7ad9ef3f764b7'
+OPERATIONS = ('rebase-apply','rebase-merge','CHERRY_PICK_HEAD','MERGE_HEAD',
+              'REVERT_HEAD','sequencer','BISECT_START','AUTO_MERGE')
+LOCKS = ('index.lock','HEAD.lock')
+
+
+def markers(work, gitdir):
+    return tuple(name for name in OPERATIONS+LOCKS+('.dotest',)
+                 if os.path.lexists((work if name=='.dotest' else gitdir)/name))
+
+
+def show_markers(path, found):
+    for name in found:
+        print('V5_GIT_MARKER',hashlib.sha256(path.encode()).hexdigest(),
+              name.upper().replace('-','_').replace('.','_'),flush=True)
+
+
+def lock_record(path):
+    import stat
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+        st = os.fstat(f.fileno())
+        require(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_size<=8*1024**2,
+                'unsafe lock file')
+        data = f.read(st.st_size+1)
+        require(len(data)==st.st_size and os.path.samestat(path.lstat(),st)
+                and os.fstat(f.fileno()).st_mtime_ns==st.st_mtime_ns, 'lock changed')
+        return st.st_size,hashlib.sha256(data).hexdigest()
+
+
+def verify_index(guard,root,path,revision):
+    from modal_offline_repo import read_bounded_file
+    work=real_directory(root/path)
+    gd=real_directory(root/'.repo/projects'/(path+'.git'))
+    pin=revision.encode('ascii')
+    def git(*args):
+        return guard.git(work,'--no-replace-objects','-c','core.hooksPath=/dev/null',*args)
+    require(git('rev-parse','--path-format=absolute','--show-toplevel','--absolute-git-dir',
+                '--git-common-dir','HEAD').splitlines()==[os.fsencode(work),os.fsencode(gd),
+                os.fsencode(gd),pin] and read_bounded_file(gd/'HEAD',256)==pin+b'\n',
+            'snapshot project identity')
+    # Compare modes, object IDs, stage numbers and raw paths. Reject sparse
+    # or hidden changes even when git status happens to report a clean tree.
+    expected=bytearray()
+    for record in git('ls-tree','-rz',revision).split(b'\0'):
+        if not record:
+            continue
+        meta,filename=record.split(b'\t',1)
+        mode,kind,oid=meta.split()
+        require(kind in (b'blob',b'commit'), 'unrecognized tree object')
+        expected.extend(mode+b' '+oid+b' 0\t'+filename+b'\0')
+    require(expected and git('ls-files','--stage','-z')==expected and
+            all(row.startswith(b'H ') for row in git('ls-files','-v','-z').split(b'\0') if row),
+            'snapshot index differs')
+    require(not git('status','--porcelain','--untracked-files=normal'), 'snapshot project dirty')
+    return hashlib.sha256(read_bounded_file(gd/'index',8*1024**2)).digest()
+
+
+def isolate_inherited_locks(guard,lower,candidate,backing,path,revision):
+    """Private, single-writer overlay only, before any producer or Git writer."""
+    from modal_changed_layer import (readonly_mount, mount_record, verify_overlay_options,
+                                     overlay_defaults)
+    from modal_compact_topology import reject_nested
+    guard.remaining()
+    require(path==GRPC_PATH and os.geteuid()==0, 'unexpected isolation scope')
+    lower_id=readonly_mount(lower)
+    upper=real_directory(backing/'upper')
+    view=mount_record(candidate)
+    require(view and view[1]==b'overlay' and not any(upper.iterdir()),'requires pristine overlay')
+    verify_overlay_options(view[3],lower,upper,backing/'work',overlay_defaults())
+    reject_nested(lower)
+    reject_nested(candidate)
+    relative=Path('.repo/projects')/(path+'.git')
+    original=real_directory(lower/relative)
+    effective=real_directory(candidate/relative)
+    old=markers(real_directory(lower/path),original)
+    current=markers(real_directory(candidate/path),effective)
+    show_markers(path,current)
+    require(old==current and set(old)<=set(LOCKS),'unresolved operation or new lock')
+    if not old:
+        return
+    records={k:lock_record(original/k) for k in old}
+    require(all(lock_record(effective/k)==records[k] for k in old),'lock provenance')
+    index=verify_index(guard,lower,path,revision)
+    require(verify_index(guard,candidate,path,revision)==index and not any(upper.iterdir()),
+            'source or candidate changed before isolation')
+    # A fresh private directory on the merged filesystem preserves lock bytes.
+    # The original lock is still present through the protected lower mount.
+    folder=real_directory(candidate/'.repo')/'v5-grpc-quarantine'
+    require(not os.path.lexists(folder),'occupied quarantine')
+    guard.remaining()
+    folder.mkdir(mode=0o700)
+    for k in old:
+        target=folder/k
+        require(not os.path.lexists(target) and lock_record(effective/k)==records[k]
+                and not os.path.lexists(upper/relative/k), 'lock changed before isolation')
+        (effective/k).rename(target)
+        require(lock_record(target)==records[k] and lock_record(original/k)==records[k]
+                and not os.path.lexists(effective/k),'quarantine verification')
+    require(readonly_mount(lower)==lower_id and mount_record(candidate)==view
+            and markers(lower/path,original)==old and not markers(candidate/path,effective)
+            and verify_index(guard,candidate,path,revision)==index
+            and verify_index(guard,lower,path,revision)==index,'lock isolation changed source')
+    print('V5_INHERITED_LOCKS_ISOLATED',len(old),flush=True)
+
+
+
 def verify_detached(guard, aosp, expected):
     """Reject attached, in-progress, redirected or moved project HEADs."""
     from modal_offline_repo import read_bounded_file
@@ -327,10 +436,10 @@ def verify_detached(guard, aosp, expected):
             commit = expected[path].encode('ascii')
             require(read_bounded_file(gitdir/'HEAD', 256) == commit+b'\n',
                     'expected an already detached project')
-            require(not any(os.path.lexists(gitdir/name) for name in (
-                    'rebase-apply','rebase-merge','CHERRY_PICK_HEAD','MERGE_HEAD',
-                    'REVERT_HEAD','sequencer','index.lock','HEAD.lock')) and
-                    not os.path.lexists(work/'.dotest'), 'unfinished Git operation')
+            found = markers(work,gitdir)
+            if found:
+                show_markers(path,found)
+                raise ValueError('unfinished Git operation')
             actual = guard.git(work,'rev-parse','--path-format=absolute',
                                '--show-toplevel','--absolute-git-dir','HEAD')
             require(actual.splitlines()==[os.fsencode(work),os.fsencode(gitdir),commit],
@@ -598,6 +707,13 @@ def build_from_retained(deadline):
         verify_pack_input(Guard(int(remaining(cutoff)), 1), prep.PACK_INPUT / 'objects')
         guest.preflight_inputs(cutoff, guest.ROOT_INPUT, guest.DEPS,
                                guest.RETAINED / guest.MANIFEST, check_views)
+        from modal_existing_input_evidence import pins, CAP as MANIFEST_CAP
+        from modal_offline_repo import read_bounded_file
+        manifest=pins(read_bounded_file(guest.RETAINED/guest.MANIFEST,MANIFEST_CAP))
+        require(manifest[GRPC_PATH]==GRPC_REV,'unverified snapshot revision')
+        isolate_inherited_locks(Guard(int(remaining(cutoff)),1),LOWER,CANDIDATE,BACKING,
+                                GRPC_PATH,GRPC_REV)
+        check_views()
         project_guard = Guard(min(180,int(remaining(deadline)-120)),1)
         with build_tools_input(project_guard,CANDIDATE,prep.PACK_INPUT/'objects'):
             stage_worktree(project_guard,CANDIDATE,DEVICE_TOOLS)

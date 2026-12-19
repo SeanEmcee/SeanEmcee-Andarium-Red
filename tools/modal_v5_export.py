@@ -139,6 +139,9 @@ if __name__ == '__main__':
                 if re.fullmatch(r'V5_REPO_TAG_COUNTS [0-9]{1,3} [0-9]{1,3}',s):
                     if len(diagnostics)<16:
                         diagnostics.append(s)
+                elif re.fullmatch(r'V5_GIT_MARKER [0-9a-f]{64} [A-Z_]{1,24}|V5_INHERITED_LOCKS_ISOLATED [12]',s):
+                    if len(diagnostics)<16:
+                        diagnostics.append(s)
                 elif re.fullmatch(r'V5_HEAD_REJECTED [0-9a-f]{64}|V5_DETACHED_HEADS_(?:VERIFIED|PRESERVED) 1239',s):
                     if len(diagnostics)<16:
                         diagnostics.append(s)

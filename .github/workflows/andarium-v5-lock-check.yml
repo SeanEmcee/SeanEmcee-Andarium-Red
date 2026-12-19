@@ -1,0 +1,48 @@
+name: Andarium V5 read-only snapshot Git lock isolation check
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-lock-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-v5-lock-check
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '316e2a3809a0a8abb0ead8f34eccbf3ed463f325' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check pinned inputs and prepare a local Git bundle
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(git rev-parse HEAD^)" = 316e2a3809a0a8abb0ead8f34eccbf3ed463f325
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD~2)" = fb258619b299a7c8457ca6a1196348f37b2ec275
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-lock-check.yml tools/andarium_v5_stage.py tools/modal_v5_compile.py tools/modal_v5_export.py tools/verify_v5_inherited_lock.py)"
+          test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
+          git bundle create "$RUNNER_TEMP/source.bundle" HEAD
+          mkdir "$RUNNER_TEMP/lock-check"
+      - name: Interrupt a real index writer, reject active and conflicting state, isolate the inherited lock and remount
+        run: |
+          set -euo pipefail
+          sudo unshare --net --mount --propagation private -- timeout -k 5s 120s \
+            env -i PATH=/usr/bin:/bin RUNNER_ENVIRONMENT="${{ runner.environment }}" \
+            python3 -I -S -B -u tools/verify_v5_inherited_lock.py "$RUNNER_TEMP/lock-check"
