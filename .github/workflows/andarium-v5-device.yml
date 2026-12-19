@@ -17,9 +17,12 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == '3ce3abb4684720304f0267e80ef6b651182dc817' &&
+      github.event.before == '1d57532b5f496e239b20a3f989d9c12311acd07b' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: xcode-27
+    # The live host reads CMMotionManager.authorizationStatus on iOS 27.2+.
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -33,11 +36,12 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$RUNNER_ARCH" = ARM64
-          test "$(git rev-parse HEAD^)" = 3ce3abb4684720304f0267e80ef6b651182dc817
+          test "$(git rev-parse HEAD^)" = 1d57532b5f496e239b20a3f989d9c12311acd07b
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          test "$(xcodebuild -version | tail -1)" = "Build version 27B52"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
           jdk="$(/usr/libexec/java_home -v 17)"
           echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
           echo "$jdk/bin" >> "$GITHUB_PATH"

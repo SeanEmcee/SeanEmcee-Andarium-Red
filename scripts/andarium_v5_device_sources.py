@@ -30,6 +30,9 @@ def device_sources(root, out):
             or not read('xcodebuild', '-version').startswith('Xcode 27')):
         raise ValueError('unreviewed platform or checkout')
     sdk = read('xcrun', '--sdk', 'iphoneos', '--show-sdk-path')
+    sdk_version = read('xcrun', '--sdk', 'iphoneos', '--show-sdk-version')
+    if tuple(map(int, sdk_version.split('.')[:2])) < (27, 2):
+        raise ValueError('live motion permission checks require the iOS 27.2 SDK')
     target = 'arm64-apple-ios27.0'
     app = root/'Andarium'
     out.mkdir(mode=0o700)
@@ -93,7 +96,7 @@ def device_sources(root, out):
         '-D', 'WHATS_NEW_TRACK_BETA', '-import-objc-header', app/'Config/Andarium-Bridging-Header.h',
         '-whole-module-optimization', '-emit-object', '-o', out/'Andarium.o', *sources, cwd=root)
     proof = dict(kernarium=KERNARIUM, red=read('git','-C',RED,'rev-parse','HEAD'),
-                 compiler=read('xcrun','swiftc','-version'), target=target,
+                 compiler=read('xcrun','swiftc','-version'), sdk=sdk_version, target=target,
                  swift_files=len(sources), linked=False, objects={},
                  zstd_sha256=hashlib.sha256(library.read_bytes()).hexdigest())
     for path in (out/'RuntimeLoader.o', out/'Andarium.o'):
