@@ -17,7 +17,8 @@ from modal_compact_provider import (APPROVAL, GEN, REVIEWED_VOLUME_ID,
     CompactTransaction, reviewed_approval, require_runtime_qualification,
     execute_bound, check_compact_reservation, compute_reserve, verify_consumed_source)
 from modal_compact_completion import admit
-from modal_compact_credit_budget import (provider_seconds, MAX_PROVIDER_SECONDS,
+from andarium_v5_preparation import writer_timeout, limits, WRITER_SECONDS
+from modal_compact_credit_budget import (
     PUBLISH_SECONDS, COMMIT_SECONDS, INDEPENDENT_SECONDS, compute_reserve as credit_compute_reserve)
 from modal_compact_execution import source_bundle
 from modal_compact_runtime import PhaseBudget, VOLUME_MOUNT, single_volume_mount
@@ -139,8 +140,8 @@ def validate_time(tx):
     # Hard provider timeout excludes independent readback; reserve margin
     # for create overhead. Absolute owner deadline is also checked inside
     # guest and controller. Provider API latency is not an absolute timer.
-    seconds=min(tx.duration,provider_seconds(remaining(tx.deadline)))
-    if not PRECHECK_SECONDS+MIN_PRODUCER_SECONDS+PHASES.publish_seconds<=seconds<=MAX_PROVIDER_SECONDS:
+    seconds=writer_timeout(tx.duration,remaining(tx.deadline))
+    if not PRECHECK_SECONDS+MIN_PRODUCER_SECONDS+PHASES.publish_seconds<=seconds<=WRITER_SECONDS:
         raise ValueError('provider writer timeout outside reviewed phase budget')
     return seconds
 
@@ -210,8 +211,7 @@ def launch(tx,root,env,*,fetch=github_json):
         # Only one create call. No new app/image/Volume, external network,
         # forwarded secrets, repeated upload, fallback or retry.
         sb=tx.modal.Sandbox.create('sleep','infinity',app=tx.app,image=image,
-            name=NAME,cpu=(8,8),memory=(65536,65536),runtime='vm',
-            timeout=seconds,block_network=True,volumes=mounts,secrets=[])
+            name=NAME,volumes=mounts,**limits(seconds))
         sid=sb.object_id
         if not isinstance(sid,str) or not re.fullmatch(r'sb-[A-Za-z0-9]+',sid):
             raise ValueError('ambiguous newly created writer identity')

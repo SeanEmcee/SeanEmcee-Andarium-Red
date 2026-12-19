@@ -63,6 +63,12 @@ def observe(modal, policy):
             print('PROJECTION_CONFIRMS_DASHBOARD_ESTIMATE')
     else:
         print('ARITHMETIC_ONLY_PASSED')
+    from andarium_v5_preparation import compare
+    exposure = compare(obs, obs, rates)
+    require(exposure <= policy.MONTHLY)
+    print('PREPARATION_1080_DOUBLE_RESERVE_PASS')
+    if Decimal('29.92') <= exposure < Decimal('29.95'):
+        print('PROJECTION_IN_REVIEWED_RANGE')
     print('NO_LAUNCH_AUTHORITY; NO_VOLUME_READ; NO_RETRY')
 
 
@@ -76,6 +82,13 @@ if __name__ == '__main__':
     import modal
     import modal_compact_credit_budget as policy
     require(modal.__version__ == '1.6.4')
+    if sys.argv[1:] == ['prepare']:
+        import inspect
+        from andarium_v5_preparation import limits, WRITER_SECONDS
+        params = inspect.signature(modal.Sandbox.create)
+        params.bind('sleep', 'infinity', app=None, image=None, name='check',
+                    volumes={}, **limits(WRITER_SECONDS))
+        print('SDK_CREATE_SIGNATURE_BIND_PASS')
     if sys.argv[1:] == ['observe']:
         try:
             observe(modal, policy)
