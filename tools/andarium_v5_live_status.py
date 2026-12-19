@@ -9,8 +9,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from modal_compact_credit_budget import number, observation, validate_observation
 
-NAME = 'andarium-v5-540fdd2-1001'
-MARKERS = ('V5_PROJECT_CHECKOUT_VERIFIED','V5_PROJECT_CHECKOUT_PRESENT','V5_COMPILER_STARTED','ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS',
+NAME = 'andarium-v5-789abb2-1001'
+MARKERS = ('V5_REPO_EVENT_PASS','V5_REPO_SYNC_BEGIN','V5_REPO_SYNC_PASS',
+           'V5_PROJECT_CHECKOUT_VERIFIED','V5_PROJECT_CHECKOUT_PRESENT','V5_COMPILER_STARTED','ACTUAL_PINNED_REPO_LOCAL_ONLY_SYNC_PASS',
            'GUEST_PREFLIGHT_INPUT_RECEIPTS_PASS','GUEST_PREFLIGHT_PINNED_PROJECTS_PASS','ACTUAL_MODAL_MOUNT_AND_CAPACITY_PREFLIGHT_PASS',
            'ACTUAL_OFFLINE_PINNED_KERNEL_DELIVERY_PASS','V5_PROJECT_INPUT_PASS',
            'PINNED_GIT_INVENTORY_BEGIN','PINNED_GIT_BLOBS','RETAINED_GIT_BLOB_DELIVERY_PASS',
@@ -109,7 +110,7 @@ def main(modal):
     sb=modal.Sandbox.from_name('andarium-red-snapshot-validation',NAME,environment_name='main')
     import re
     writer=sb.object_id
-    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer=='sb-01MA68DADMKEDM621P3K6J81RV')
+    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer!='sb-01MA68DADMKEDM621P3K6J81RV')
     print('CORRECTED_WRITER',writer,flush=True)
     if sb.poll() is not None:
         print('WRITER_ENDED')
