@@ -41,9 +41,46 @@ print('STAGED', hashlib.sha256(sys.argv[2].encode()).hexdigest())
 
 def stage(sb, files, scratch, end, text_exec):
     hashes = seals(files)
-    index = json.dumps([(k, len(files[k]), hashes[k]) for k in NAMES], separators=(',', ':'))
-    payload = b''.join(files[k] for k in NAMES)
-    if len(NAMES) != 29 or len(payload) > SOURCE_CAP or len(index) > 8192:
+    _send(sb, files, scratch, end, text_exec, NAMES, hashes)
+
+
+# A different, pinned bundle for the read-only guest. Omit the spent
+# compact writer entry entirely. Never change its protocol or receipts.
+COMPILER_INDEX = "7ddc13798f4c7c4055db47421337c6eb2e6148ec191c4854e6f158d166d5cf8b"
+
+
+def compiler_bundle(root):
+    from modal_compact_execution import ENTRY
+    root = Path(root).resolve(strict=True)
+    if NAMES[-1] != ENTRY or ENTRY != "modal_compact_entry.py":
+        raise ValueError('compact entry changed')
+    names = NAMES[:-1] + ('modal_v5_compile.py',)
+    files = {}
+    used = 0
+    for name in names:
+        path = root / name
+        if path.resolve(strict=True) != path or not path.is_file():
+            raise ValueError('unreviewed guest path')
+        used += path.stat().st_size
+        if used > SOURCE_CAP:
+            raise ValueError('oversized compiler tools')
+        files[name] = path.read_bytes()
+    hashes = {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
+    index = json.dumps([(k, len(files[k]), hashes[k]) for k in names], separators=(',', ':'))
+    if hashlib.sha256(index.encode()).hexdigest() != COMPILER_INDEX:
+        raise ValueError('compiler bundle differs from reviewed code')
+    return files, names, hashes
+
+
+def stage_compiler(sb, scratch, end, text_exec):
+    files, names, hashes = compiler_bundle(Path(__file__).parent)
+    _send(sb, files, scratch, end, text_exec, names, hashes)
+
+
+def _send(sb, files, scratch, end, text_exec, names, hashes):
+    index = json.dumps([(k, len(files[k]), hashes[k]) for k in names], separators=(',', ':'))
+    payload = b''.join(files[k] for k in names)
+    if len(names) != 29 or len(payload) > SOURCE_CAP or len(index) > 8192:
         raise ValueError('unreviewed source bundle')
     path = Path(scratch) / 'v5-source'
     with path.open('xb') as out:
