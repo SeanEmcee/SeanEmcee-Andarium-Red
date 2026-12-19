@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "22b53ecd18269604e221ff03ee145cea21d5a26af8356c908774c062c6bf85c4"
+COMPILER_INDEX = "5276d0a09813dae042af154842113de095e7a59383ca7132becffb2f4a7357f8"
 
 
 def compiler_bundle(root):
@@ -83,7 +83,7 @@ def compiler_bundle(root):
     files[name] = files[name].replace(bootstrap,
         b'        from modal_v5_compile import verify_sync_ipc\n'
         b'        verify_sync_ipc()\n' + bootstrap)
-    # V5 gets 28 cores. Process 16 read-only operations at once and drain
+    # V5 gets 26 cores. Process 16 read-only operations at once and drain
     # the entire window before any serial import or LFS materialization.
     # This leaves the original four-reader compact path unchanged.
     repo = 'modal_offline_repo.py'

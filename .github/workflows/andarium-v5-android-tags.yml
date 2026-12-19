@@ -1,0 +1,73 @@
+name: Andarium V5 pinned offline tags credit-only Android 17 build
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-android-tags.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  android:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == 'a4e1e2e1872f5033ba12f2a8baec865a2fb77f64' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Verify unchanged finance code and load exact review versions without credentials
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = a4e1e2e1872f5033ba12f2a8baec865a2fb77f64
+          test "$(git rev-parse HEAD~3)" = dd3da945d03645f573108e7547d944573c3f2654
+          test "$(git rev-parse HEAD~2)" = 1e930f3618f31fe4fca333c800fc4046a28616a4
+          test "$(git hash-object tools/modal_compact_credit_budget.py)" = 7456db15310229a7167f2b3b9cdd1bfbd0cf9079
+          test "$(git hash-object tools/modal_qualification_admission.py)" = 7a1ce099c0ad91eea3a50c3844376dc2e9b52c74
+          test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
+          test "$(git hash-object tools/andarium_account.py)" = f09dc61de52f60e55f11bee3ae2c016f51c92be2
+          test "$(git hash-object tools/andarium_observer_versions.txt)" = 7fdf050746952dbfd46427fdc99ed6f126759b63
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-android-tags.yml tools/andarium_v5_stage.py tools/andarium_v5_tags.py tools/modal_v5_compile.py tools/modal_v5_export.py)"
+          test "$(git hash-object tools/andarium_v5_cycle.py)" = a916422c6439fba2355d6c342f84a3849a4eee6d
+          py="$(find "$RUNNER_TOOL_CACHE/Python" -path '*/3.11.*/x64/bin/python3.11' | sort -V | tail -n 1)"
+          test -x "$py"
+          export LD_LIBRARY_PATH="$(dirname "$(dirname "$py")")/lib:${LD_LIBRARY_PATH:-}"
+          echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "OBS_PY=$py" >> "$GITHUB_ENV"
+          "$py" -I -m pip --isolated --disable-pip-version-check download --retries 0 --no-cache-dir --only-binary=:all: -r tools/andarium_observer_versions.txt -d "$RUNNER_TEMP/wheels" -q
+          echo "1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d  $RUNNER_TEMP/wheels/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          "$py" -I -S -B tools/andarium_account.py prepare
+
+      - name: Authenticate unique push and the previously recovered pack
+        env:
+          READ_ARTIFACT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -q --silent --show-error --fail --proto '=https' --retry 0 --max-time 15 --max-filesize 524288 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/admission.json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/155659925421"
+          jq -e '.run_id==50448154340 and .id==155659925421 and .status=="completed" and .conclusion=="success" and .head_sha=="1e930f3618f31fe4fca333c800fc4046a28616a4"' "$RUNNER_TEMP/admission.json"
+          curl -q --silent --show-error --fail --proto '=https' --retry 0 --max-time 15 --max-filesize 524288 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/history.json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs?event=push&head_sha=$GITHUB_SHA&per_page=100"
+          jq -e --arg id "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '.total_count == (.workflow_runs|length) and ([.workflow_runs[] | select(.path==".github/workflows/andarium-v5-android-tags.yml")] | length == 1 and (.[0] | (.id|tostring) == $id and .head_sha == $sha and .run_attempt == 1 and .event == "push"))' "$RUNNER_TEMP/history.json"
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 90 --max-filesize 400642279 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/recorded.zip" "https://api.github.com/repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/artifacts/17286154350/zip"
+          echo "8d0deca8185a4acfcd7df930f891f64e3d0a1b7162f199f4932c2a2d9a4336e3  $RUNNER_TEMP/recorded.zip" | sha256sum -c -
+          "$OBS_PY" -I -S -B -u tools/andarium_v5_tags.py input
+      - name: Reconcile closed charges, admit one credit-only VM, compile, verify output and terminate
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: timeout -k 15s 13200s "$OBS_PY" -I -S -B -u tools/andarium_v5_tags.py once
