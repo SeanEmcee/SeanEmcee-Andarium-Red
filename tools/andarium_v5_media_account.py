@@ -1,4 +1,4 @@
-"""One read-only check, scoped to the closed hour of the 1e393e6 build."""
+"""One read-only check, compare the idle workspace to the closed hour of the 1e393e6 build."""
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal as D, ROUND_CEILING
 import os
@@ -26,9 +26,12 @@ def report():
         used = finance.number(obs['compute_upper'])
         require(finance.number(obs['gross']) <= 30 and used <= 30 and
                 abs(used+finance.number(obs['adjustments']['Credits'])) <= D('.02'),'exposure')
+        print('DEPLOYED',finance.number(obs['resources']['Deployed Apps']),
+              'CREDITS_APPLIED',-finance.number(obs['adjustments']['Credits']),
+              'UPPER',used,flush=True)
         return used
 
-    read()
+    initial = read()
     app = inspect_provider(modal)
     sid = 'sb-01MA70518GN28F1C33D5P7RX2Z'
     job = modal.Sandbox.from_id(sid)
@@ -54,18 +57,25 @@ def report():
     prior,a = costs('PRIOR',first,t)
     hour,b = costs('HOUR',t,end)
     total,c = costs('CYCLE',first,end)
+    now = datetime.now(timezone.utc)
+    later,d = costs('AFTER_CLOSE',end,now)
+    current,e = costs('TO_DATE',first,now)
     used = read()
     require(not list(modal.Sandbox.list()),'concurrent activity')
     print('IDLE_ZERO_BILLED_ANCILLARY_COVERED','WORKSPACE_UPPER',used,flush=True)
-    require(a and b and c,'resource mismatch')
     require(prior == D('9.20467035'),'historical time window changed')
-    require(0 < hour <= D('11.97227220'),'missing charge or reservation exceeded')
+    exposure = max(initial,used,current,total,prior+hour+later)-prior
+    require(0 < exposure <= D('11.97227220'),'missing charge or reservation exceeded')
+    amount = exposure.quantize(D('.01'),rounding=ROUND_CEILING)
+    print('WORKSPACE_MINUS_APP',used-current,'CONSERVATIVE_DEBIT',amount,
+          'PROVISIONAL_CEILING_BEFORE_HOLDS',D('14.08')-amount,flush=True)
+    print('OBSERVATION_ONLY_NO_RESERVE_RELEASE',flush=True)
+    require(a and b and c and d and e,'resource mismatch')
+    require(initial==used and later==0 and current==total and hour>0,'meter still changing')
     require(abs(prior+hour-total)<D('.01') and abs(used-total)<D('.01'),'meters differ')
-    amount = max(hour, total-prior, used-prior).quantize(D('.01'),rounding=ROUND_CEILING)
     print('CLOSED_HOUR_MEDIA_USD_ROUNDED_UP',amount,flush=True)
     print('APP_WORKSPACE_MATCH_WITHIN_CENT')
     print('NOMINAL_CREDIT_ONLY_RESIDUAL_BEFORE_HOLDS_USD',D('14.08')-amount)
-    print('OBSERVATION_ONLY_NO_RESERVE_RELEASE')
 
 
 if __name__=='__main__':
