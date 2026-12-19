@@ -17,7 +17,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == '5a8a47c2fd1de8a34dcfb0c5c054f6e861790d30' &&
+      github.event.before == '3ce3abb4684720304f0267e80ef6b651182dc817' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: xcode-27
     timeout-minutes: 20
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$RUNNER_ARCH" = ARM64
-          test "$(git rev-parse HEAD^)" = 5a8a47c2fd1de8a34dcfb0c5c054f6e861790d30
+          test "$(git rev-parse HEAD^)" = 3ce3abb4684720304f0267e80ef6b651182dc817
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
           xcodebuild -version
@@ -54,15 +54,21 @@ jobs:
           test "$(git -C "$k" rev-parse HEAD^{tree})" = 4bbe785cc473594874a0067b6281aa7c9d81f179
           test -z "$(git -C "$k" status --porcelain)"
           javac -version
-          # Reuse run 50434341065 only for unchanged integration and test inputs.
-          git diff --exit-code 9091c6647fe7d3e7f00f36af2ea69e12863fa807 HEAD -- host launcher_src guest_clipboard tests tools/first_build_gate.py '*.py' ':!scripts/andarium_v5_device_sources.py'
-          python3 -B integrate_andarium.py --kernarium "$k" --source "$PWD" --dry-run
-          python3 -B integrate_andarium.py --kernarium "$k" --source "$PWD"
+          bash scripts/first_build.sh "$k"
           git -C "$k" diff --stat
+      - name: Prepare and compile the manifest-pinned LibZstd dependency
+        working-directory: .build/Kernarium
+        run: |
+          set -euo pipefail
+          test "$(awk -F '\t' '$3=="ios-compression" {print $4, $5}' dependencies/manifest.tsv)" = "https://github.com/facebook/zstd.git f8745da6ff1ad1e7bab384bd1f9d742439278e99"
+          dependencies/prepare.sh --product ios-compression
+          dependencies/build-ios-zstd.sh
+          dependencies/build-ios-zstd.sh --verify-only
       - name: Compile device packages, runtime loader and live host for arm64 iOS
         run: |
           set -euo pipefail
           python3 -B -u scripts/andarium_v5_device_sources.py "$PWD/.build/Kernarium" "$RUNNER_TEMP/device"
+          cp -R .build/Kernarium/.build/dependencies/ios-zstd "$RUNNER_TEMP/device/"
       - name: Retain compiler evidence and device objects
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -70,6 +76,7 @@ jobs:
           path: |
             ${{ runner.temp }}/device/*.o
             ${{ runner.temp }}/device/device.json
+            ${{ runner.temp }}/device/ios-zstd/
           retention-days: 14
           if-no-files-found: error
           overwrite: false

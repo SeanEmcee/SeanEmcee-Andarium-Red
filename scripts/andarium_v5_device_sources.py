@@ -60,6 +60,11 @@ def device_sources(root, out):
             if folder not in imports:
                 imports.append(folder)
     flags = [arg for folder in imports for arg in ('-I', str(folder))]
+    compression = root/'.build/dependencies/ios-zstd/LibZstd.xcframework/ios-arm64'
+    library = compression/'LibZstd.framework/LibZstd'
+    if read('xcrun', 'lipo', '-archs', library) != 'arm64':
+        raise ValueError('missing arm64 LibZstd')
+    flags.extend(['-F', str(compression)])
     sources = []
     for directory in (app/'Andarium/Shared', app/'Andarium/Live', root/'GuestHost/Sources'):
         group = sorted(directory.rglob('*.swift'))
@@ -89,7 +94,8 @@ def device_sources(root, out):
         '-whole-module-optimization', '-emit-object', '-o', out/'Andarium.o', *sources, cwd=root)
     proof = dict(kernarium=KERNARIUM, red=read('git','-C',RED,'rev-parse','HEAD'),
                  compiler=read('xcrun','swiftc','-version'), target=target,
-                 swift_files=len(sources), linked=False, objects={})
+                 swift_files=len(sources), linked=False, objects={},
+                 zstd_sha256=hashlib.sha256(library.read_bytes()).hexdigest())
     for path in (out/'RuntimeLoader.o', out/'Andarium.o'):
         if read('xcrun', 'lipo', '-archs', path) != 'arm64':
             raise ValueError('non-device architecture')
