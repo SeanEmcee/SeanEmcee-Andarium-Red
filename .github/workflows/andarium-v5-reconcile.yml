@@ -1,0 +1,56 @@
+name: Andarium V5 reconcile previous closed hour against both meters
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-reconcile.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-modal-build-readiness
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '53d6441963d8ad3c94c964ae31c13216ab55ed31' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify unchanged finance code and load exact review versions without credentials
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 53d6441963d8ad3c94c964ae31c13216ab55ed31
+          test "$(git hash-object tools/modal_compact_credit_budget.py)" = 7456db15310229a7167f2b3b9cdd1bfbd0cf9079
+          test "$(git hash-object tools/modal_qualification_admission.py)" = 7a1ce099c0ad91eea3a50c3844376dc2e9b52c74
+          test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
+          test "$(git hash-object tools/andarium_account.py)" = f09dc61de52f60e55f11bee3ae2c016f51c92be2
+          test "$(git hash-object tools/andarium_observer_versions.txt)" = 7fdf050746952dbfd46427fdc99ed6f126759b63
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-reconcile.yml tools/andarium_v5_reconcile.py)"
+          py="$(find "$RUNNER_TOOL_CACHE/Python" -path '*/3.11.*/x64/bin/python3.11' | sort -V | tail -n 1)"
+          test -x "$py"
+          export LD_LIBRARY_PATH="$(dirname "$(dirname "$py")")/lib:${LD_LIBRARY_PATH:-}"
+          echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "OBS_PY=$py" >> "$GITHUB_ENV"
+          "$py" -I -m pip --isolated --disable-pip-version-check download --retries 0 --no-cache-dir --only-binary=:all: -r tools/andarium_observer_versions.txt -d "$RUNNER_TEMP/wheels" -q
+          echo "1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d  $RUNNER_TEMP/wheels/modal-1.6.4-py3-none-any.whl" | sha256sum -c -
+          "$py" -I -S -B tools/andarium_account.py prepare
+      - name: Reconcile historical Sandbox terminations and costs without allocation or Volume contents
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODAL_ENVIRONMENT: main
+        run: timeout -k 2s 995s "$OBS_PY" -I -S -B -u tools/andarium_v5_reconcile.py
