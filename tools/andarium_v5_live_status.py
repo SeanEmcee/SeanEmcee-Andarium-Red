@@ -1,0 +1,103 @@
+"""Read only selected counters from the one existing V5 writer. No new compute allocation."""
+import json
+import os
+from pathlib import Path
+import sys
+from datetime import datetime,timezone
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+from modal_compact_credit_budget import number, observation, validate_observation
+
+WRITER = 'sb-01MA65TYJYSVX0NG2T1CHHK9K8'
+MARKERS = ('GUEST_PREFLIGHT_PINNED_PROJECTS_PASS','ACTUAL_MODAL_MOUNT_AND_CAPACITY_PREFLIGHT_PASS',
+           'ACTUAL_OFFLINE_PINNED_KERNEL_DELIVERY_PASS','V5_PROJECT_INPUT_PASS',
+           'PINNED_GIT_INVENTORY_BEGIN','PINNED_GIT_BLOBS','RETAINED_GIT_BLOB_DELIVERY_PASS',
+           'OFFLINE_RETAINED_GIT_BYTES_DELIVERED','OFFLINE_EXISTING_REPO_CONTROL_AND_BASE_PINS_PASS',
+           'OFFLINE_REAL_REPO_LOCAL_SYNC_AND_PINS_PASS','OFFLINE_LFS_FILES_VERIFIED',
+           'ISOLATED_ORIGINAL_PRODUCER_PASS','ACTUAL_DETACHED_LAYER_IDENTITY',
+           'ISOLATED_RESTORED_ORIGINAL_PRODUCER_PASS','COMPILED_RED_ANDROID17_UNSIGNED_PROOF')
+PROCS = ('git','python3','java','ninja','soong_build','clang','clang++','rustc','ld.lld','bash')
+PROGRAM = r"""
+import json,os,re,stat,sys,time
+from pathlib import Path
+markers,names = json.loads(sys.argv[1])
+def sample():
+    fd=os.open('/andarium-v5-compiler.log',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as f:
+        st=os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode): raise ValueError()
+        head=f.read(2**21)
+        if st.st_size>2**21:
+            f.seek(max(2**21,st.st_size-2**18))
+            head+=f.read(2**18)
+    rows=head.splitlines()
+    result={m:sum(x.startswith(m.encode()) for x in rows) for m in markers}
+    tasks=re.findall(rb'\[\s*(\d{1,9})/(\d{1,9})\]',head)
+    if tasks:
+        result['completed'],result['tasks']=map(int,tasks[-1])
+    result['log_bytes']=st.st_size
+    result['age_seconds']=max(0,int(time.time()-st.st_mtime))
+    fs=os.statvfs('/')
+    result['free_mib']=fs.f_bavail*fs.f_frsize//2**20
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():continue
+        try:
+            name=(entry/'comm').read_bytes()[:32].decode('ascii','ignore').strip()
+            if name in names:
+                result[name]=result.get(name,0)+1
+                counters=(entry/'io').read_bytes()[:512]
+                for key in ('rchar','wchar'):
+                    v=re.search(rb'^'+key.encode()+rb': (\d+)',counters,re.M)
+                    if v:result[key]=result.get(key,0)+int(v[1])
+        except OSError: pass
+    print(json.dumps(result))
+sample()
+time.sleep(12)
+sample()
+"""
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('unverified status')
+
+
+def main(modal):
+    require(modal.__version__=='1.6.4' and os.environ['MODAL_ENVIRONMENT']=='main'
+            and datetime.now(timezone.utc).date().isoformat()=='2026-12-19')
+    w=modal.Workspace.from_context()
+    w.hydrate()
+    require(w.name=='seanemcee')
+    def check():
+        obs=validate_observation(observation(w.billing.summary(cycle='2026-12')))
+        require(number(obs['billed'])==0 and number(obs['gross'])<30 and number(obs['compute_upper'])<23.32)
+    check()
+    sb=modal.Sandbox.from_id(WRITER)
+    require(sb.object_id==WRITER)
+    if sb.poll() is not None:
+        print('WRITER_ENDED')
+        return
+    require([s.object_id for s in modal.Sandbox.list()]==[WRITER])
+    p=sb.exec('python3','-I','-B','-S','-c',PROGRAM,json.dumps([MARKERS,PROCS]),timeout=22)
+    result=''
+    for item in p.stdout:
+        result+=item
+        require(len(result)<4096)
+    require(p.wait()==0 and len(result.splitlines())==2)
+    allowed=set(MARKERS+PROCS+('completed','tasks','log_bytes','age_seconds','free_mib','rchar','wchar'))
+    for line in result.splitlines():
+        values=json.loads(line)
+        require(set(values)<=allowed and all(type(v) is int and 0<=v<2**63 for v in values.values()))
+        print('MEASURED',json.dumps({k:v for k,v in values.items() if v}))
+    check()
+    print('ACCOUNT_STILL_COVERED')
+
+
+if __name__=='__main__':
+    sys.path.append(str(Path(os.environ['RUNNER_TEMP'])/'observer'))
+    import modal
+    try:
+        main(modal)
+    except Exception as exc:
+        raise SystemExit('STATUS_NOT_VERIFIED '+type(exc).__name__) from None
