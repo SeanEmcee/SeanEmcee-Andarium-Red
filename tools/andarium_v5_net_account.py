@@ -38,7 +38,7 @@ def report():
     job = modal.Sandbox.from_id(sid)
     require(job.object_id==sid and type(job.poll()) is int,'unresolved writer')
     print('VERIFIED_WRITER_TERMINATED_ZERO_BILLED')
-    closed = False
+    closed = True
     require(closed == (datetime.now(timezone.utc)>=stop), 'meter interval')
     def costs(label, start, finish):
         charged, parts = D(0), D(0)
@@ -81,7 +81,7 @@ def report():
     require(abs(prior+hour-current)<D('.01') and hour>0,'hour or cycle changed')
     # Charge no less than the whole hour or the peak increase over the
     # lower app baseline, and preserve every prior hold independently.
-    peak = max(D('12.68005933'), initial, used)
+    peak = max(D('12.73231948'), initial, used)
     exposure = max(hour,itemized,current-prior,peak-prior)
     require(0 < exposure <= D('9.54137728'),'uncovered exposure')
     debit=exposure.quantize(D('.01'),rounding=ROUND_CEILING)
