@@ -24,6 +24,21 @@ PROGRAM = r"""
 import json,os,re,stat,sys,time
 from pathlib import Path
 markers,names,phases = json.loads(sys.argv[1])
+# Resolve only a running git-status process to its public manifest ordinal.
+# No log payloads, arbitrary path strings or file contents leave the VM.
+def ordinal(entry):
+    import hashlib,xml.etree.ElementTree as ET
+    base='/work/aosp17/'
+    cwd=os.readlink(entry/'cwd')
+    if not cwd.startswith(base):return 0
+    filename=entry/'root/work/companions/Kernarium/android/lineage-24/metadata/base-manifest.xml'
+    with filename.open('rb') as f:
+        data=f.read(2097153)
+    if hashlib.sha256(data).hexdigest()!='23b230a34a672b664c6f7e7d1d69b3aa503339acc2330471a4bcf2be3020c6dc':
+        return 0
+    for i,p in enumerate(ET.fromstring(data).iter('project'),1):
+        if cwd==base+(p.get('path') or p.get('name')):return i
+    return 0
 def sample():
     fd=os.open('/andarium-v5-compiler.log',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as f:
@@ -55,6 +70,11 @@ def sample():
                         args=cmd.read(1024).split(b'\0')
                     for phase in phases:
                         if phase.encode() in args[1:14]:
+                            if phase=='status':
+                                n=ordinal(entry)
+                                if n:
+                                    result['active_first']=min(n,result.get('active_first',n))
+                                    result['active_last']=max(n,result.get('active_last',n))
                             key='git_'+phase
                             result[key]=result.get(key,0)+1
                             break
@@ -100,7 +120,7 @@ def main(modal):
         result+=item
         require(len(result)<4096)
     require(p.wait()==0 and len(result.splitlines())==2)
-    allowed={'git_'+p for p in PHASES}|set(MARKERS+PROCS+('missing_reports','lfs_verified','completed','tasks','log_bytes','age_seconds','free_mib','rchar','wchar'))
+    allowed={'git_'+p for p in PHASES}|set(MARKERS+PROCS+('active_first','active_last','missing_reports','lfs_verified','completed','tasks','log_bytes','age_seconds','free_mib','rchar','wchar'))
     for line in result.splitlines():
         values=json.loads(line)
         require(set(values)<=allowed and all(type(v) is int and 0<=v<2**63 for v in values.values()))
