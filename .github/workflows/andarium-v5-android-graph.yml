@@ -18,7 +18,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == '9051626b770e6ce460aa06d3951eafc49a66348e' &&
+      github.event.before == 'c35d4a0483e614785b5c35aac68a3d0417396610' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: ubuntu-24.04
     timeout-minutes: 230
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify unchanged finance code and load exact review versions without credentials
         env:
           HOST_TYPE: ${{ runner.environment }}
@@ -34,9 +34,10 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 9051626b770e6ce460aa06d3951eafc49a66348e
-          test "$(git rev-parse HEAD~2)" = 7bfeb11192e69b64c268fdc7ab45843f596adf71
-          test "$(git rev-parse HEAD~3)" = ed3b32a0dfb8c8b2cfd6736f33da83b57fe7aae2
+          test "$(git rev-parse HEAD^)" = c35d4a0483e614785b5c35aac68a3d0417396610
+          test "$(git rev-parse HEAD~2)" = 9051626b770e6ce460aa06d3951eafc49a66348e
+          test "$(git rev-parse HEAD~3)" = 7bfeb11192e69b64c268fdc7ab45843f596adf71
+          test "$(git rev-parse HEAD~4)" = ed3b32a0dfb8c8b2cfd6736f33da83b57fe7aae2
           test "$(git hash-object tools/andarium_v5_stage.py)" = 200e8431d4412ce06953de48c97bdf954537d0b5
           test "$(git hash-object tools/modal_v5_compile.py)" = 43b1f2d615a3fccf8e92f40e3727a64c7d1df973
           test "$(git hash-object tools/modal_compact_credit_budget.py)" = 7456db15310229a7167f2b3b9cdd1bfbd0cf9079
@@ -47,6 +48,7 @@ jobs:
           test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-android-graph.yml tools/andarium_v5_graph.py tools/modal_v5_export.py)"
           test "$(git hash-object tools/andarium_v5_cycle.py)" = a916422c6439fba2355d6c342f84a3849a4eee6d
           test "$(git hash-object tools/andarium_v5_net_budget.py)" = 4c6d14df9a7ead34bc7f0c6663227f9e323161fb
+          test "$(git diff --name-only HEAD~2 HEAD | sort)" = "$(git diff --name-only HEAD^ HEAD | sort)"
           py="$(find "$RUNNER_TOOL_CACHE/Python" -path '*/3.11.*/x64/bin/python3.11' | sort -V | tail -n 1)"
           test -x "$py"
           export LD_LIBRARY_PATH="$(dirname "$(dirname "$py")")/lib:${LD_LIBRARY_PATH:-}"
@@ -62,6 +64,12 @@ jobs:
         run: |
           set -euo pipefail
           curl -q --silent --show-error --fail --proto '=https' --retry 0 --max-time 15 --max-filesize 524288 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/admission.json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/155745793267"
+          curl -q --silent --show-error --fail --proto '=https' --retry 0 --max-time 15 --max-filesize 524288 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/preflight.json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/155886148589"
+          jq -e '.run_id==50521012353 and .id==155886148589 and .status=="completed" and .conclusion=="failure" and .head_sha=="c35d4a0483e614785b5c35aac68a3d0417396610"' "$RUNNER_TEMP/preflight.json"
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 45 --max-filesize 4194304 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/preflight.log" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/155886148589/logs"
+          grep -q 'Z STOP_FRAME andarium_v5_graph.py 238' "$RUNNER_TEMP/preflight.log"
+          if grep -Eq 'Z (ADMISSION_PASS|ONE_CREATE_REQUEST|BOUND_SANDBOX)' "$RUNNER_TEMP/preflight.log"; then exit 1; fi
+          echo PREVIOUS_PREFLIGHT_NO_CREATE_VERIFIED
           jq -e '.run_id==50475472722 and .id==155745793267 and .status=="completed" and .conclusion=="success" and .head_sha=="8d2f9ca200404ccfa29b08d8f9e90b84ab99ad96"' "$RUNNER_TEMP/admission.json"
           curl -q --silent --show-error --fail --proto '=https' --retry 0 --max-time 15 --max-filesize 524288 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/history.json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs?event=push&head_sha=$GITHUB_SHA&per_page=100"
           jq -e --arg id "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '.total_count == (.workflow_runs|length) and ([.workflow_runs[] | select(.path==".github/workflows/andarium-v5-android-graph.yml")] | length == 1 and (.[0] | (.id|tostring) == $id and .head_sha == $sha and .run_attempt == 1 and .event == "push"))' "$RUNNER_TEMP/history.json"

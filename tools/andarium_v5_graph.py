@@ -27,7 +27,8 @@ from modal_offline_repo import V5_FILES
 from modal_v5_export import CAP, PREFIX
 from modal_changed_layer import remaining
 
-PARENT = '9051626b770e6ce460aa06d3951eafc49a66348e'
+SOURCE = '9051626b770e6ce460aa06d3951eafc49a66348e'
+PARENT = 'c35d4a0483e614785b5c35aac68a3d0417396610'
 VID = 'vo-qMUpcfTdKql3qArt9rksTX'
 from andarium_v5_net_budget import CREDIT_FLOOR as PREVIOUS_CREDIT, CYCLE as PREVIOUS_CYCLE
 CPU = 11
@@ -46,7 +47,7 @@ HISTORY = PREVIOUS + (PRIOR_RUN,'sb-01MA68DADMKEDM621P3K6J81RV',
                       'sb-01MA6RGF69SYFEDR4RG643JDKW','sb-01MA6W8D4ZZFHWVJGHAYFWFN69',
                       'sb-01MA70518GN28F1C33D5P7RX2Z','sb-01MA7380VB77GH4R3AXSZDG23W',
                       'sb-01MA74ACZDVPCSGHXYWA3TKNWJ','sb-01MA7NDDNYJB02YRMYM6ZKR214')
-EXPORT = 'f492e332aad62065b61f77f0c0d23ad1d197744440bd5bed2632c8338f1606ce'
+EXPORT = '6fb568f40ad5ae604342f5ffebb3ecb1b0cfcf9c23271f89fe54b40a43cadd19'
 NAME = 'andarium-v5-9051626-1001'
 MIB = 1024**2
 
@@ -70,6 +71,8 @@ def scope():
     require(subprocess.check_output(['git','rev-list','--parents','-1','HEAD'],text=True).split()
             == [sha,PARENT], 'source identity')
     require(not subprocess.check_output(['git','status','--porcelain']), 'dirty checkout')
+    require(subprocess.check_output(['git','rev-parse','HEAD~2'],text=True).strip()==SOURCE,
+            'approved parent')
     compiler_bundle(HERE)
     require(hashlib.sha256((HERE/'modal_v5_export.py').read_bytes()).hexdigest() == EXPORT, 'export')
     fresh()
@@ -235,8 +238,12 @@ def admit(modal):
     root, image = modal.Image.from_id(ROOT_IMAGE), modal.Image.from_id(SNAPSHOT)
     require(root.object_id == ROOT_IMAGE and image.object_id == SNAPSHOT, 'image')
     mounts = single_volume_mount(v,expected_id=VID)
-    require(observe(w) == initial and billing.rate_snapshot(w.billing.rates()) == rates
-            and not list(modal.Sandbox.list()), 'unstable admission')
+    final = observe(w)
+    print('RECHECK_GROSS',final['gross'],'DEPLOYED',final['resources']['Deployed Apps'],
+          'UPPER',final['compute_upper'],'ZERO_BILLED',flush=True)
+    require(final == initial, 'meter instability')
+    require(billing.rate_snapshot(w.billing.rates()) == rates, 'rate instability')
+    require(not list(modal.Sandbox.list()), 'workspace occupied')
     print('ADMISSION_PASS INCLUDED_ONLY MAX_PROVIDER_SECONDS', seconds,
           'PENDING_INCLUSIVE_USD', reserve, 'PRIOR_TERMINATED', len(HISTORY), flush=True)
     fresh()
@@ -298,7 +305,7 @@ def execute(modal, tmp):
     w,initial,rates,app,root,image,mounts,seconds,rate,reserve = admit(modal)
     baseline = billing.number(initial['compute_upper'])
     require(baseline <= PEAK, 'baseline')
-    require(PREFIX=='andarium-v5-1001-9051626','generation')
+    require(PREFIX=='andarium-v5-1001-c35d4a0','generation')
     start = monotonic()
     end = start+seconds-90
     stop, failed = threading.Event(), threading.Event()
