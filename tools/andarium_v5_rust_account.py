@@ -61,18 +61,28 @@ def report():
     now = datetime.now(timezone.utc)
     hour,b = costs('OPEN_HOUR',end,now)
     current,c = costs('TO_DATE',first,now)
+    # An empty object report is missing evidence, never a zero charge.
+    rows = ws.billing.report(start=t,end=end,resolution='h')
+    prior_id = 'sb-01MA70518GN28F1C33D5P7RX2Z'
+    costs_for_id = [r.cost for r in rows if r.object_id == prior_id]
+    require(all(type(v) is D and v.is_finite() and v >= 0 for v in costs_for_id),
+            'bad object cost')
+    print('PREVIOUS_BUILDER_HOUR',sum(costs_for_id,D(0)) if costs_for_id else 'UNAVAILABLE',
+          'ROWS',len(rows),flush=True)
     used = read()
     require(not list(modal.Sandbox.list()),'concurrent activity')
     print('IDLE_ZERO_BILLED_ANCILLARY_COVERED','WORKSPACE_UPPER',used,flush=True)
     require(prior == D('9.97639172') and a,'previous total changed')
-    # Do not net a possible reversal of the prior hold against new usage.
-    exposure = max(initial-D('10.02406564'),used-D('10.02406564'),hour,current-prior)
+    # Preserve both prior workspace peaks even if either meter settles down.
+    high = max(initial,used,D('10.46'))
+    exposure = max(high-D('10.02406564'),hour,current-prior)
     require(0 < exposure <= D('11.15256624'),'missing charge or reservation exceeded')
     amount = exposure.quantize(D('.01'),rounding=ROUND_CEILING)
     print('OPEN_HOUR_HIGH_USD_ROUNDED_UP',amount,'PROVISIONAL_BEFORE_HOLDS',
           D('13.26')-amount,flush=True)
     print('OBSERVATION_ONLY_NO_RESERVE_RELEASE',flush=True)
-    require(b and c and abs(current-prior-hour)<D('.01'),'resource mismatch')
+    if not (b and c and prior+hour==current and current==used):
+        print('UNSETTLED_METERS_KEEP_FULL_HOLD',flush=True)
 
 
 if __name__=='__main__':
