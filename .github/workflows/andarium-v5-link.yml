@@ -18,7 +18,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == '30d71158dd9cac321cc487fc3de5d2f6c1815338' &&
+      github.event.before == 'fcde66e29871f1a39bc0edd3f979ec20e3f7b634' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: xcode-27
     # The live host reads CMMotionManager.authorizationStatus on iOS 27.2+.
@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$RUNNER_ARCH" = ARM64
-          test "$(git rev-parse HEAD^)" = 30d71158dd9cac321cc487fc3de5d2f6c1815338
+          test "$(git rev-parse HEAD^)" = fcde66e29871f1a39bc0edd3f979ec20e3f7b634
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
           xcodebuild -version

@@ -210,7 +210,10 @@ final class LiveRuntime {
     def test_package_project_layout_is_stable(self):
         project='"files": [\n'+first.PROJECT_ANCHOR+'\n]'
         patched=first.patch_project(project,['Magisk-v31.1.apk','Titanium-v157.apk'])
-        self.assertIn('"path": "Andarium/RedBundledAPKs"',patched)
+        self.assertIn('"path": "RedBundledAPKs"',patched)
+        self.assertNotIn('"path": "Andarium/RedBundledAPKs"',patched)
+        legacy=patched.replace('"path": "RedBundledAPKs"', '"path": "Andarium/RedBundledAPKs"')
+        self.assertEqual(first.patch_project(legacy,['Magisk-v31.1.apk','Titanium-v157.apk']),patched)
         self.assertEqual(patched.count('Andarium/resources'),3)
         self.assertEqual(first.patch_project(patched,['Magisk-v31.1.apk','Titanium-v157.apk']),patched)
 

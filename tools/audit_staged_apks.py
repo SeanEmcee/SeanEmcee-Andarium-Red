@@ -41,6 +41,9 @@ def audit(kernarium: Path) -> dict:
     match = host.PROJECT_GROUP_RE.search(project.read_text())
     if not match:
         raise ValueError('Xcode project is missing the Red Bundled APK resources group')
+    group = re.search(r'"path": "([^"]+)", "children":', match.group(0))
+    if not group or project.parent.parent / group[1] != folder:
+        raise ValueError('Xcode resource group does not resolve to the verified APK directory')
     entries = host.PROJECT_PATH_RE.findall(match.group('children'))
     residue = host.PROJECT_PATH_RE.sub('', match.group('children')).replace(',', '').strip()
     if residue or len(entries) != len(set(entries)) or set(entries) != set(names):

@@ -258,7 +258,7 @@ def validate_existing(name: str, path: Path) -> dict:
 
 PROJECT_GROUP_RE = re.compile(
     r'    \{ "kind": "group", "name": "Red Bundled APKs", '
-    r'"path": "Andarium/RedBundledAPKs", "children": \[\n'
+    r'"path": "RedBundledAPKs", "children": \[\n'
     r'(?P<children>.*?)\n    \] \},', re.S,
 )
 PROJECT_PATH_RE = re.compile(r'\{ "path": "([^"\n]+)", "target-membership": '
@@ -275,8 +275,14 @@ def patch_project(original: str, packages: list[str]) -> str:
         f'      {{ "path": "{name}", "target-membership": [ "Andarium/resources" ] }}'
         for name in packages)
     group = ('    { "kind": "group", "name": "Red Bundled APKs", '
-             '"path": "Andarium/RedBundledAPKs", "children": [\n'
+             '"path": "RedBundledAPKs", "children": [\n'
              + children + '\n    ] },')
+    # Group paths are relative to the directory containing Andarium.xcodeproj.
+    # Upgrade the prior doubled path, retaining the strict child audit.
+    if original.count('"name": "Red Bundled APKs"') > 1:
+        raise ValueError('Duplicate APK resource group')
+    legacy = '"name": "Red Bundled APKs", "path": "Andarium/RedBundledAPKs"'
+    original = original.replace(legacy, '"name": "Red Bundled APKs", "path": "RedBundledAPKs"', 1)
     existing = PROJECT_GROUP_RE.search(original)
     if existing:
         raw_children = existing.group('children')
