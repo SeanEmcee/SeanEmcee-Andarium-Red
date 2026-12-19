@@ -9,9 +9,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from modal_compact_credit_budget import number, observation, validate_observation
 
-# Observation 4
-NAME = 'andarium-v5-18121ed-1001'
-MARKERS = ('V5_NETWORK PROBE FALLBACK','V5_TUNNELS_INIT_ONLY','V5_NETWORK PROBE PASS','V5_NETWORK CHILD PASS','V5_NETWORK INSIDE PASS',
+# Observation 1
+NAME = 'andarium-v5-9051626-1001'
+MARKERS = ('ANDARIUM_SOONG_HOST_SOURCE_INSTRUMENTED','ANDARIUM_SOONG_HOST_SOURCE_RESTORED','ANDARIUM_SOONG_RUNTIME_LIMIT_ACTIVE',
+           'V5_NETWORK PROBE FALLBACK','V5_TUNNELS_INIT_ONLY','V5_NETWORK PROBE PASS','V5_NETWORK CHILD PASS','V5_NETWORK INSIDE PASS',
            'V5_COMMIT_READ','V5_LFS_INPUT','LOCAL_SEALED_LFS_DELIVERED_BYTES','V5_INHERITED_LOCKS_ISOLATED','V5_GIT_MARKER','V5_DETACHED_HEADS_VERIFIED','V5_DETACHED_HEADS_PRESERVED',
            'V5_REPO_TAG_COUNTS','V5_REPO_SYNC_EXIT',
            'V5_REPO_EVENT_PASS','V5_REPO_SYNC_BEGIN','V5_REPO_SYNC_PASS',
@@ -58,7 +59,7 @@ def sample():
     result={m:sum(x.startswith(m.encode()) for x in rows) for m in markers}
     result['missing_reports']=sum(bool(re.match(rb'^PINNED_GIT_BLOBS .* missing=[1-9]',x)) for x in rows)
     result['lfs_verified']=sum(x.startswith(b'LFS_PROJECT_VERIFIED ') for x in rows)
-    tasks=re.findall(rb'\[\s*(\d{1,9})/(\d{1,9})\]',head)
+    tasks=re.findall(rb'\[\s*(?:[0-9]{1,3}%\s+)?(\d{1,9})/\s*(\d{1,9})\]',head)
     if tasks:
         result['completed'],result['tasks']=map(int,tasks[-1])
     result['log_bytes']=st.st_size
@@ -71,6 +72,10 @@ def sample():
             name=(entry/'comm').read_bytes()[:32].decode('ascii','ignore').strip()
             if name in names:
                 result[name]=result.get(name,0)+1
+                if name=='soong_build':
+                    for line in (entry/'status').read_bytes().splitlines():
+                        if line.startswith(b'VmRSS:'):
+                            result['soong_rss_kib']=int(line.split()[1])
                 if name=='git':
                     with (entry/'cmdline').open('rb') as cmd:
                         args=cmd.read(1024).split(b'\0')
@@ -114,10 +119,9 @@ def main(modal):
     check()
     sb=modal.Sandbox.from_name('andarium-red-snapshot-validation',NAME,environment_name='main')
     import re
-    from andarium_v5_net import HISTORY
+    from andarium_v5_graph import HISTORY
     writer=sb.object_id
-    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer not in HISTORY
-            and writer=='sb-01MA7NDDNYJB02YRMYM6ZKR214')
+    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer not in HISTORY)
     print('CORRECTED_WRITER',writer,flush=True)
     if sb.poll() is not None:
         print('WRITER_ENDED')
@@ -129,7 +133,7 @@ def main(modal):
         result+=item
         require(len(result)<4096)
     require(p.wait()==0 and len(result.splitlines())==2)
-    allowed={'git_'+p for p in PHASES}|set(MARKERS+PROCS+('active_first','active_last','missing_reports','lfs_verified','completed','tasks','log_bytes','age_seconds','free_mib','rchar','wchar'))
+    allowed={'git_'+p for p in PHASES}|set(MARKERS+PROCS+('active_first','active_last','missing_reports','lfs_verified','completed','tasks','log_bytes','age_seconds','free_mib','soong_rss_kib','rchar','wchar'))
     for line in result.splitlines():
         values=json.loads(line)
         require(set(values)<=allowed and all(type(v) is int and 0<=v<2**63 for v in values.values()))
