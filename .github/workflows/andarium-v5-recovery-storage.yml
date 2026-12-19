@@ -1,0 +1,31 @@
+name: Andarium V5 recovery storage admission
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-recovery-storage.yml', 'tools/andarium_recovery_storage.py']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-v5-source-recovery
+  cancel-in-progress: false
+jobs:
+  capacity:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.run_attempt == 1 && github.event.forced == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check current source cache headroom before requesting any Android bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_TYPE: ${{ runner.environment }}
+        run: timeout 45s python3 -I -B tools/andarium_recovery_storage.py
