@@ -1,0 +1,72 @@
+name: Andarium V5 iPhoneOS device source compilation
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-device.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-v5-device
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == 'bb885dff786bf9585ec521222106d746312784f7' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check public standard Apple runner and exact parent
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(git rev-parse HEAD^)" = bb885dff786bf9585ec521222106d746312784f7
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          jdk="$(/usr/libexec/java_home -v 17)"
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: imxieyi/Kernarium
+          ref: fbe12ee72d195f0241c4fc24090a98b259026604
+          persist-credentials: false
+          path: .build/Kernarium
+      - name: Integrate Andarium changes and check actual Android and iOS sources
+        run: |
+          set -euo pipefail
+          k="$PWD/.build/Kernarium"
+          test "$(git -C "$k" rev-parse HEAD^{tree})" = 4bbe785cc473594874a0067b6281aa7c9d81f179
+          test -z "$(git -C "$k" status --porcelain)"
+          javac -version
+          bash scripts/first_build.sh "$k"
+          git -C "$k" diff --stat
+      - name: Compile device packages, runtime loader and live host for arm64 iOS
+        run: |
+          set -euo pipefail
+          python3 -B -u scripts/andarium_v5_device_sources.py "$PWD/.build/Kernarium" "$RUNNER_TEMP/device"
+      - name: Retain compiler evidence and device objects
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: andarium-v5-ios-objects-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/device/*.o
+            ${{ runner.temp }}/device/device.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: false
