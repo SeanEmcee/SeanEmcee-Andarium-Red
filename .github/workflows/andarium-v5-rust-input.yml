@@ -17,7 +17,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == 'c43e442652129f5b527d1b7bc69c47d494d08b9f' &&
+      github.event.before == 'acee4d9b7857eb6ab6935a65f35d841cbbfbfd31' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -26,9 +26,10 @@ jobs:
       UPSTREAM: '785b68e892a8e113e8b8e8c64105e05798d4b990'
       OID: 'faa09385f32d8b3e4518c14384b52ef94f6430da5a838307a2e0af2940b89608'
       REL: 'crates/android_bp/src/test_db.tar.xz'
-      HOST_TYPE: ${{ runner.environment }}
     steps:
       - name: Recover one pinned file from its original publisher and authenticate without unpacking
+        env:
+          HOST_TYPE: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
