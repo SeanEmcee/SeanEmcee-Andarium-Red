@@ -1,4 +1,5 @@
 """Run the sealed compiler with a read-only source view and exclusive, capped output."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -11,7 +12,8 @@ import zipfile
 
 from modal_changed_layer import run, remaining, readonly_mount, real_directory
 from modal_compact_topology import mount_identity, reject_nested
-from modal_v5_compile import build_from_retained, require, SCRATCH
+from modal_v5_compile import (build_from_retained, require, SCRATCH, probe_network,
+                              FallbackTunnelError)
 from modal_prepare_guest import RETAINED
 
 VOLUME = Path('/andarium-volume')
@@ -90,6 +92,39 @@ def export(target, proof, end, check):
     print('V5_RECEIPT', hashlib.sha256(raw).hexdigest(), flush=True)
 
 
+@contextmanager
+def private_vm_network(end):
+    """Only the outer controller in the disposable, network-blocked VM may opt in.
+
+    This switch is VM-wide. It affects creation of fallback tunnels in future
+    namespaces. No interface in any existing namespace is modified. The normal
+    compiler probes a fresh namespace again and never accepts a tunnel.
+    """
+    try:
+        probe_network(end)
+    except FallbackTunnelError:
+        pass
+    else:
+        yield
+        return
+
+    require(os.environ.get('ANDARIUM_DEDICATED_VM') == PREFIX and os.geteuid() == 0 and
+            Path(__file__).resolve() == Path('/andarium-tools/modal_v5_export.py') and
+            os.path.samefile('/proc/self/ns/net', '/proc/1/ns/net'), 'dedicated VM required')
+    control = Path('/proc/sys/net/core/fb_tunnels_only_for_init_net')
+    require(control.resolve(strict=True) == control and control.read_text() == '0\n',
+            'unsupported VM tunnel policy')
+    try:
+        require(control.write_text('1\n') == 2 and control.read_text() == '1\n',
+                'VM tunnel policy failed')
+        print('V5_TUNNELS_INIT_ONLY', flush=True)
+        yield
+    finally:
+        require(control.write_text('0\n') == 2 and control.read_text() == '0\n',
+                'VM tunnel policy restore failed')
+        print('V5_TUNNELS_RESTORED', flush=True)
+
+
 def main(seconds):
     require(600 <= seconds <= 12480 and os.geteuid() == 0, 'external deadline')
     end = monotonic() + seconds
@@ -112,7 +147,9 @@ def main(seconds):
         require(os.path.samefile(RETAINED, VOLUME), 'input identity')
         check()
         print('READONLY_SOURCE_VIEW_PASS', flush=True)
-        target, proof = build_from_retained(min(monotonic() + 12000, end - 420))
+        cutoff = min(monotonic() + 12000, end - 420)
+        with private_vm_network(cutoff):
+            target, proof = build_from_retained(cutoff)
         require(readonly_mount(RETAINED) == view, 'source changed')
     finally:
         run(end, 'umount', str(RETAINED))
@@ -163,7 +200,7 @@ if __name__ == '__main__':
                         diagnostics.append(s)
                 elif re.fullmatch(r'V5_RECEIPT [a-f0-9]{64}|PROOF_BYTES \d+ TARGET_BYTES \d+', s):
                     events.append(s)
-                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|V5_REPO_|V5_DETACHED_|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
+                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_TUNNELS_|V5_COMPILER|V5_REPO_|V5_DETACHED_|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
                     events.append(re.match('[A-Z_0-9]+', s)[0][:90])
                 elif 'ManifestInvalidRevisionError' in s:
                     events.append('REPO_INVALID_REVISION')

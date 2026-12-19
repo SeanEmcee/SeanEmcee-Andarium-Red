@@ -636,7 +636,8 @@ def capacity(path):
 # Linux can create fallback tunnels even in a fresh network namespace.
 # This inventory is for diagnosis only. No extra interface passes the gate.
 FALLBACK_DEVICES = frozenset(('tunl0', 'gre0', 'gretap0', 'erspan0', 'sit0',
-                              'ip6tnl0', 'ip6gre0', 'ip6gretap0', 'ip6erspan0'))
+                              'ip6tnl0', 'ip6gre0', 'ip6gretap0', 'ip6erspan0',
+                              'ip_vti0', 'ip6_vti0'))
 
 
 def network_identity():
@@ -660,6 +661,10 @@ def network_status(proc, interfaces, routes4, routes6):
     return 'PASS'
 
 
+class FallbackTunnelError(ValueError):
+    """Reject a fresh namespace whose only extra devices are default tunnels."""
+
+
 def verify_network(stage, parent):
     import socket
     require(stage in ('PROBE', 'CHILD', 'INSIDE'), 'network stage')
@@ -673,6 +678,8 @@ def verify_network(stage, parent):
                            ipv6.read_text() if ipv6.exists() else '')
     require(here == network_identity(), 'network namespace changed')
     print('V5_NETWORK', stage, state, len(interfaces), flush=True)
+    if stage == 'PROBE' and state == 'FALLBACK':
+        raise FallbackTunnelError('network isolation missing')
     require(state == 'PASS', 'network isolation missing')
     return here
 
@@ -680,12 +687,19 @@ def verify_network(stage, parent):
 def probe_network(deadline):
     # Test the same unshare flags before the expensive read-only checkout.
     end = min(deadline, monotonic() + 20)
-    subprocess.run(['unshare', '--mount', '--net', '--pid', '--fork', '--kill-child=SIGKILL',
-                    '--propagation', 'private', '--mount-proc', sys.executable, '-B',
-                    str(Path(__file__).resolve()), '--network-probe'], check=True,
-                   env=prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end),
-                                   'ANDARIUM_PARENT_NET': network_identity()},
-                   stdin=subprocess.DEVNULL, timeout=remaining(end))
+    cmd = ['unshare', '--mount', '--net', '--pid', '--fork', '--kill-child=SIGKILL',
+           '--propagation', 'private', '--mount-proc', sys.executable, '-B',
+           str(Path(__file__).resolve()), '--network-probe']
+    result = subprocess.run(cmd, env=prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end),
+                                                 'ANDARIUM_PARENT_NET': network_identity()},
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=remaining(end))
+    sys.stdout.buffer.write(result.stdout)
+    sys.stdout.buffer.flush()
+    if result.returncode == 65 and result.stdout in {
+            f'V5_NETWORK PROBE FALLBACK {n}\n'.encode() for n in range(2, len(FALLBACK_DEVICES)+2)}:
+        raise FallbackTunnelError('network isolation missing')
+    result.check_returncode()
+    require(result.stdout == b'V5_NETWORK PROBE PASS 1\n', 'missing loopback proof')
 
 
 def compile_inside(end):
@@ -906,7 +920,10 @@ if __name__ == '__main__':
     cutoff = float(os.environ['ANDARIUM_PHASE_DEADLINE'])
     require(math.isfinite(cutoff) and 0 < remaining(cutoff) <= MAX_SECONDS, 'invalid cutoff')
     if sys.argv[1:] == ['--network-probe']:
-        verify_network('PROBE', os.environ['ANDARIUM_PARENT_NET'])
+        try:
+            verify_network('PROBE', os.environ['ANDARIUM_PARENT_NET'])
+        except FallbackTunnelError:
+            raise SystemExit(65) from None
     elif sys.argv[1:] == ['--inside']:
         compile_inside(cutoff)
     elif len(sys.argv) == 4 and sys.argv[1] == '--child':

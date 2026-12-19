@@ -35,6 +35,8 @@ def exercise(guest):
         status = 'ROUTE' if mode == 'route' else 'EXTRA'
         assert inspect(mode) == f'V5_NETWORK CHILD {status} 2\n'
     assert inspect('same') == ''
+    assert inspect('fallback') == 'V5_NETWORK CHILD FALLBACK 2\n'
+    test_vm_policy(guest)
     assert compiler.network_identity() == parent
     proc = 'header\nfields\n lo: 0\n'
     lo = [(1,'lo')]
@@ -45,6 +47,56 @@ def exercise(guest):
     assert compiler.network_status('header\nfields\n',[],'','') == 'NO_LOOPBACK'
     assert compiler.network_status(proc+' gre0: 0\n',lo+[(2,'gre0')],'','') == 'FALLBACK'
     print('V5_NETWORK_REAL_NAMESPACE_AND_REFUSALS_PASS')
+
+
+def test_vm_policy(guest):
+    """Exercise the VM switch with a temporary file. Never touch host sysctls."""
+    from unittest.mock import patch
+    import modal_v5_export as exporter
+    import modal_v5_compile as compiler
+    assert Path(exporter.__file__).parent == guest
+    fake = guest / 'policy'
+    fake.write_text('0\n')
+    script = '/andarium-tools/modal_v5_export.py'
+
+    def local_path(name):
+        if name == '/proc/sys/net/core/fb_tunnels_only_for_init_net':
+            return fake
+        assert name == script
+        return Path(script)
+
+    def refused(error, reason):
+        with patch.object(exporter, 'probe_network', side_effect=error):
+            try:
+                with exporter.private_vm_network(monotonic()+10):
+                    raise AssertionError('VM policy unexpectedly allowed entry')
+            except ValueError as exc:
+                assert str(exc) == reason
+
+    fallback = compiler.FallbackTunnelError('network isolation missing')
+    with patch.object(exporter, 'Path', local_path), patch.object(exporter, '__file__', script), \
+            patch.dict(os.environ, ANDARIUM_DEDICATED_VM=''):
+        refused(fallback, 'dedicated VM required')
+        os.environ['ANDARIUM_DEDICATED_VM'] = exporter.PREFIX
+        refused(ValueError('inventory'), 'inventory')
+        assert fake.read_text() == '0\n'
+        with patch.object(exporter, 'probe_network', return_value=None):
+            with exporter.private_vm_network(monotonic()+10):
+                assert fake.read_text() == '0\n'
+        with patch.object(exporter, 'probe_network', side_effect=fallback):
+            for fail in (False, True):
+                try:
+                    with exporter.private_vm_network(monotonic()+10):
+                        assert fake.read_text() == '1\n'
+                        if fail:
+                            raise RuntimeError('synthetic failure')
+                except RuntimeError as exc:
+                    assert fail and str(exc) == 'synthetic failure'
+                assert fake.read_text() == '0\n'
+        fake.write_text('2\n')
+        refused(fallback, 'unsupported VM tunnel policy')
+        assert fake.read_text() == '2\n'
+    print('V5_VM_TUNNEL_RESTORE_AND_REFUSALS_PASS')
 
 
 def child(guest, mode, parent):
@@ -66,7 +118,7 @@ def child(guest, mode, parent):
     else:
         def ip(*args):
             subprocess.run(['ip', *args], check=True, timeout=4)
-        ip('tuntap', 'add', 'dev', 'test0', 'mode', 'tun')
+        ip('tuntap', 'add', 'dev', 'ip_vti0' if mode == 'fallback' else 'test0', 'mode', 'tun')
         if mode in ('up','route'):
             ip('link', 'set', 'test0', 'up')
         if mode == 'route':
@@ -88,6 +140,7 @@ if __name__ == '__main__':
         files, _, _ = compiler_bundle(HERE)
         with tempfile.TemporaryDirectory() as temp:
             guest = Path(temp).resolve()
+            (guest / 'modal_v5_export.py').write_bytes((HERE / 'modal_v5_export.py').read_bytes())
             for name, data in files.items():
                 (guest / name).write_bytes(data)
             subprocess.run(['unshare', '--user', '--map-root-user', *NAMESPACE[1:],
