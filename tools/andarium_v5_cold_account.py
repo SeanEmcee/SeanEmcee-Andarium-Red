@@ -67,7 +67,10 @@ def report():
     current,c = costs('CYCLE',first,stop)
     later,exact = costs('LATER',stop,now)
     require(exact and not later,'new activity')
-    rows = ws.billing.report(start=end,end=stop,resolution='h')
+    midnight = stop.replace(hour=0)
+    through = now.replace(minute=0,second=0,microsecond=0)
+    today = ws.billing.report(start=midnight,end=through,resolution='h')
+    rows = [r for r in today if r.interval_start==end]
     match = [r.cost for r in rows if r.object_id == sid]
     require(all(type(v) is D and v.is_finite() and v >= 0 for v in match),'bad price')
     print('BUILDER_COST',sum(match,D(0)) if match else 'UNAVAILABLE','ROWS',len(rows))
@@ -83,13 +86,10 @@ def report():
             groups[group] += row.cost
         print('REPORT',period,*[f'{key}={value}' for key,value in groups.items()],flush=True)
     breakdown('HOUR',rows)
-    reports = []
-    cursor = first
-    through = now.replace(minute=0,second=0,microsecond=0)
-    while cursor < through:
-        until = min(through,cursor+timedelta(days=1))
-        reports.extend(ws.billing.report(start=cursor,end=until,resolution='h'))
-        cursor = until
+    # Use daily resolution for the earlier dates and one hourly
+    # request for today. No partial intervals or per-day polling.
+    reports = ws.billing.report(start=first,end=midnight,resolution='d') + today
+    breakdown('TODAY',today)
     breakdown('CYCLE',reports)
     for day in range(1,through.day+1):
         subset = [row for row in reports if row.interval_start.day==day]
