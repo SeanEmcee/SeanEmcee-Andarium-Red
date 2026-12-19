@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "7ddc13798f4c7c4055db47421337c6eb2e6148ec191c4854e6f158d166d5cf8b"
+COMPILER_INDEX = "1b37b723f2cce7ea92277371a29c0e5f907a4dd6cd2d0bd80476f298107e8d8d"
 
 
 def compiler_bundle(root):
@@ -65,6 +65,20 @@ def compiler_bundle(root):
         if used > SOURCE_CAP:
             raise ValueError('oversized compiler tools')
         files[name] = path.read_bytes()
+    # Extend only this compiler's sealed private namespace setup. The
+    # historical compact controller still loads its original source bytes.
+    name = 'modal_isolated_prepare.py'
+    old = files[name]
+    anchor = b"    proc=real_directory(hostroot/'proc')"
+    if (hashlib.sha256(old).hexdigest() !=
+            'a21f679dcfe7b63af1c0def419b0829c8b9cafac4d54ba4367c0efe415d763dd'
+            or old.count(anchor) != 1):
+        raise ValueError('private setup changed')
+    files[name] = old.replace(anchor, b'    from modal_v5_compile import mount_worktree\n'
+                              b'    mount_worktree(hostroot, end)\n' + anchor)
+    if sum(map(len, files.values())) > SOURCE_CAP:
+        raise ValueError('oversized compiler bundle')
+    compile(files[name], name, 'exec')
     hashes = {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
     index = json.dumps([(k, len(files[k]), hashes[k]) for k in names], separators=(',', ':'))
     if hashlib.sha256(index.encode()).hexdigest() != COMPILER_INDEX:

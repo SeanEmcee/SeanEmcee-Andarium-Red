@@ -141,6 +141,9 @@ if __name__ == '__main__':
                     events.append(re.match('[A-Z_0-9]+', s)[0][:90])
                 elif m := re.match(r'File ".*/(modal_[a-z0-9_]+\.py)", line (\d+)', s):
                     events.append('FRAME ' + ' '.join(m.groups()))
+                elif m := re.fullmatch(r'ValueError: dirty source project: ([A-Za-z0-9_./+-]{1,256})',s):
+                    # Map a failure to the pinned manifest without exporting paths.
+                    events.append('DIRTY_PROJECT_SHA256 ' + hashlib.sha256(m[1].encode()).hexdigest())
                 elif m := re.match(r'(\w+(?:Error|Exception)):', s):
                     events.append('ERROR_CLASS ' + m[1][:60])
                 elif m := re.search(r'\[\s*(\d+)/(\d+)\]', s):

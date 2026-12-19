@@ -85,6 +85,126 @@ def derive(red, kernarium, guard):
     return script
 
 
+# A verified Git alternate supplies objects only. On an interrupted Repo
+# checkout, provide the pinned working files on disposable root, outside the
+# fixed changed layer. Original project data is never edited or removed.
+DEVICE_TOOLS = Path('/andarium-build-tools-worktree')
+
+
+def stage_worktree(guard, root, work):
+    import stat
+    import modal_offline_repo as repo
+    project = real_directory(root/repo.V5_PATH)
+    gd = real_directory(root/'.repo/projects'/(repo.V5_PATH+'.git'))
+    require(not os.path.lexists(work) and not work.is_relative_to(root), 'occupied worktree')
+    require(guard.git(project,'rev-parse','HEAD','HEAD^{tree}').decode().splitlines() ==
+            [repo.V5_REV,repo.V5_TREE], 'unexpected revision')
+    index = gd/'index'
+    missing_index = not os.path.lexists(index)
+    require(missing_index or (index.is_file() and not index.is_symlink()), 'unsafe index')
+    require(not os.path.lexists(gd/'index.lock'), 'locked index')
+    listing = guard.git(project,'ls-tree','-rz',repo.V5_REV)
+    entries = [row.split(b'\t',1) for row in listing.split(b'\0') if row]
+    require(len(entries)==7201 and all(h.split()[0] in (b'100644',b'100755',b'120000')
+            and h.split()[1]==b'blob' for h,_ in entries), 'worktree pin')
+    expected = b''.join(h.split()[0]+b' '+h.split()[2]+b' 0\t'+p+b'\0' for h,p in entries)
+
+    def inspect(p, mode, oid):
+        st = p.lstat()
+        if mode==b'120000':
+            require(stat.S_ISLNK(st.st_mode),'link type')
+            data = os.readlink(os.fsencode(p))
+        else:
+            require(stat.S_ISREG(st.st_mode) and st.st_size<=64495908 and
+                    bool(st.st_mode&0o111)==(mode==b'100755'),'file type or mode')
+            data = p.read_bytes()
+        h = hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0')
+        h.update(data)
+        require(h.hexdigest().encode()==oid,'existing or generated payload differs')
+        return len(data)
+
+    def compare_index():
+        require(guard.git(project,'ls-files','--stage','-z')==expected and
+                all(x.startswith(b'H ') for x in guard.git(project,'ls-files','-v','-z').split(b'\0') if x),
+                'modified or hidden index entries')
+
+    if not missing_index:
+        compare_index()
+        if not guard.git(project,'status','--porcelain','--untracked-files=normal'):
+            print('V5_PROJECT_CHECKOUT_PRESENT',flush=True)
+            return False
+    # Generate only into a new private directory. A temporary index reads
+    # exactly the authenticated tree even if Repo never made its own index.
+    fs = os.statvfs(work.parent)
+    require(fs.f_bavail*fs.f_frsize >= 2*GIB, 'insufficient checkout scratch')
+    work.mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(dir=work.parent) as tmp:
+        alt = Guard(min(1800,int(guard.remaining())),1)
+        alt.deadline = guard.deadline
+        alt.env = guard.env | {'GIT_INDEX_FILE':str(Path(tmp)/'index')}
+        alt.git(project,'-c','core.hooksPath=/dev/null','read-tree',repo.V5_REV)
+        alt.git(project,'-c','core.hooksPath=/dev/null','checkout-index','--all','--prefix='+str(work)+'/')
+        require(alt.git(project,'ls-files','--stage','-z')==expected, 'unexpected staged index')
+        count = 0
+        present = 0
+        total = 0
+        allowed = {'.git'}
+        for header, name in entries:
+            guard.remaining()
+            rel = Path(os.fsdecode(name))
+            require(not rel.is_absolute() and '..' not in rel.parts and '.git' not in rel.parts, 'path')
+            allowed.add(str(rel))
+            allowed.update(str(p) for p in rel.parents)
+            path = work/rel
+            mode, _, oid = header.split()
+            total += inspect(path, mode, oid)
+            count += 1
+        require(count==7201 and total==1220807570, 'worktree length')
+        # Reject all extra, redirected, modified and mode-changed entries,
+        # including ignored files. Only genuinely absent files can be supplied.
+        modes = {os.fsdecode(p):h.split() for h,p in entries}
+        def fail(exc):
+            raise exc
+        for directory, dirs, files in os.walk(project,onerror=fail,followlinks=False):
+            guard.remaining()
+            for name in dirs+files:
+                p = Path(directory)/name
+                rel = str(p.relative_to(project))
+                require(rel in allowed, 'unexpected retained entry')
+                if rel=='.git':
+                    require(p.is_symlink() or p.is_file(),'unexpected metadata')
+                    continue
+                if rel in modes:
+                    mode, _, oid = modes[rel]
+                    inspect(p, mode, oid)
+                    present+=1
+                else:
+                    real_directory(p)
+        if missing_index:
+            # The candidate is a private overlay. Never replace an index.
+            with (Path(tmp)/'index').open('rb') as src, index.open('xb') as dst:
+                data = src.read(4*1024**2)
+                require(0<len(data)<4*1024**2 and dst.write(data)==len(data),'index size')
+    compare_index()
+    (work/'.git').symlink_to(os.path.relpath(gd,project),target_is_directory=True)
+    print('V5_PROJECT_CHECKOUT_VERIFIED',count,total,'MISSING',count-present,flush=True)
+    return True
+
+
+def mount_worktree(hostroot, end):
+    import modal_offline_repo as repo
+    require(os.getpid()==1 and os.geteuid()==0, 'private namespace required')
+    if not os.path.lexists(DEVICE_TOOLS):
+        return
+    src = real_directory(DEVICE_TOOLS)
+    dest = real_directory(hostroot/CANDIDATE.relative_to('/')/repo.V5_PATH)
+    require(not mounted(dest) and (src/'.git').is_symlink(), 'unexpected worktree bind')
+    subprocess.run(['mount','--bind',str(src),str(dest)],check=True,timeout=remaining(end))
+    require(mounted(dest) and os.path.samefile(src,dest) and
+            (dest/'.git').resolve(strict=True)==hostroot/CANDIDATE.relative_to('/')/'.repo/projects'/(repo.V5_PATH+'.git'),
+            'unexpected worktree target')
+
+
 def capacity(path):
     real_directory(path)
     s = os.statvfs(path)
@@ -106,6 +226,10 @@ def compile_inside(end):
     require(out.stat().st_dev == PRODUCT.stat().st_dev, 'unexpected output volume')
     # Reuse the independent package state, manifest, kernel, LFS and
     # restored-source checks against the actual mounted candidate.
+    import modal_offline_repo as repo
+    with build_tools_input(Guard(min(180,int(remaining(end))),1), CANDIDATE, prep.PACK_INPUT/'objects'):
+        repo.check_git_root(Guard(min(180,int(remaining(end))),1), CANDIDATE/repo.V5_PATH,
+                            CANDIDATE, repo.V5_REV, repo.V5_TREE)
     prep.inside(min(1800, int(remaining(end))), LFS, GIT, verify=True)
     red, k = prep.COMPANIONS / 'producer', prep.COMPANIONS / 'Kernarium'
     kernel = prep.kernel_artifact_path(prep.COMPANIONS, installed=True)
@@ -141,6 +265,8 @@ def child(end, deps, donor):
         dst = ROOT / target.relative_to('/')
         prep.exact_mount(src, dst, end, readonly=ro)
         require(os.path.samefile(src, dst), 'bind identity differs')
+
+    mount_worktree(ROOT, end)
 
     def mount(*args):
         subprocess.run(['mount', *args], check=True, timeout=remaining(end))
@@ -262,6 +388,10 @@ def build_from_retained(deadline):
         verify_pack_input(Guard(int(remaining(cutoff)), 1), prep.PACK_INPUT / 'objects')
         guest.preflight_inputs(cutoff, guest.ROOT_INPUT, guest.DEPS,
                                guest.RETAINED / guest.MANIFEST, check_views)
+        project_guard = Guard(min(180,int(remaining(deadline)-120)),1)
+        with build_tools_input(project_guard,CANDIDATE,prep.PACK_INPUT/'objects'):
+            stage_worktree(project_guard,CANDIDATE,DEVICE_TOOLS)
+        check_views()
         ident = prep.prepare_detached(guest.ROOT_INPUT, guest.HOSTROOT, LOWER, IMAGE, BACKING,
                                       CANDIDATE, guest.DEPS, guest.DONOR, SIZE,
                                       min(deadline - 120, monotonic() + 1800), LFS, GIT,
