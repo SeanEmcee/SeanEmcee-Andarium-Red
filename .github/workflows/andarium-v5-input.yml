@@ -1,0 +1,71 @@
+name: Andarium V5 pinned Android build-tools input
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-input.yml']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-build-tools-9b6c8c6a
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == 'a6a04053c9218ac161d110e739f8cf605ddf3257' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm public runner, exact tooling, socket layout and bounded scratch
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = a6a04053c9218ac161d110e739f8cf605ddf3257
+          test "$(git hash-object tools/andarium_v5_build_tools.py)" = a96688ffe9df41b9184e0b31fd12a797322c46c1
+          test "$(git hash-object tools/andarium_v5_recover.py)" = e63d9d23c911d0ccfdb39e690bf9f61f35740729
+          test -z "$(git status --porcelain)"
+          printf '%s\n' '#include <linux/tcp.h>' '#include <stddef.h>' '_Static_assert(offsetof(struct tcp_info, tcpi_bytes_received)==128,"unexpected TCP info");' | cc -x c -fsyntax-only -
+          dir="$RUNNER_TEMP/source-scratch"
+          mkdir -m 700 "$dir"
+          sudo mount -t tmpfs -o "size=3G,nodev,nosuid,noexec,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$dir"
+      - name: Fetch exactly one pinned project and rehash the complete object store
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: timeout -k 3s 830s python3 -I -S -B -u tools/andarium_v5_recover.py
+      - name: Retain only the verified public Git pack, index and acquisition evidence
+        id: input
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: aosp-build-tools-9b6c8c6a-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/source-scratch/andarium-input/recovered.git/objects/pack/*.pack
+            ${{ runner.temp }}/source-scratch/andarium-input/recovered.git/objects/pack/*.idx
+            ${{ runner.temp }}/source-scratch/andarium-input/receipt.json
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+      - name: Release disposable source storage
+        if: always()
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/source-scratch"
+          if mountpoint -q "$dir"; then
+            test "$(findmnt -nro FSTYPE -M "$dir")" = tmpfs
+            sudo umount "$dir"
+          fi
+          test ! -d "$dir" || rmdir "$dir"
