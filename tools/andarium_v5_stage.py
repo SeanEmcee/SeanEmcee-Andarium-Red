@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "5276d0a09813dae042af154842113de095e7a59383ca7132becffb2f4a7357f8"
+COMPILER_INDEX = "ba6467deed84bcd4636393123f5cdb230e71a1c0b740b5984676450f7c48a48a"
 
 
 def compiler_bundle(root):
@@ -100,9 +100,9 @@ def compiler_bundle(root):
         (b"'sync','--local-only',", b"'sync','--no-interleaved','--local-only',"),
         (b'    sync_local(guard,aosp,launcher)\n',
          b'    print("V5_REPO_SYNC_BEGIN",flush=True)\n'
-         b'    from modal_v5_compile import pinned_tag_view\n'
+         b'    from modal_v5_compile import pinned_tag_view, sync_detached\n'
          b'    try:\n        with pinned_tag_view(guard,aosp,read_bounded_file(base,CAP),repo):\n'
-         b'            sync_local(guard,aosp,launcher)\n'
+         b'            sync_detached(guard,aosp,launcher,expected)\n'
          b'    except subprocess.CalledProcessError as exc:\n'
          b'        print("V5_REPO_SYNC_EXIT",exc.returncode,flush=True)\n        raise\n'
          b'    except (subprocess.TimeoutExpired,TimeoutError):\n'

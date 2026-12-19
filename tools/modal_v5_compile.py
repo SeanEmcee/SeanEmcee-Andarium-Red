@@ -317,6 +317,55 @@ def check_worktrees(guard, paths, inspect):
     require(completed==len(paths), 'incomplete status review')
 
 
+def verify_detached(guard, aosp, expected):
+    """Reject attached, in-progress, redirected or moved project HEADs."""
+    from modal_offline_repo import read_bounded_file
+    def inspect(path):
+        try:
+            work = real_directory(aosp/path)
+            gitdir = real_directory(aosp/'.repo/projects'/(path+'.git'))
+            commit = expected[path].encode('ascii')
+            require(read_bounded_file(gitdir/'HEAD', 256) == commit+b'\n',
+                    'expected an already detached project')
+            require(not any(os.path.lexists(gitdir/name) for name in (
+                    'rebase-apply','rebase-merge','CHERRY_PICK_HEAD','MERGE_HEAD',
+                    'REVERT_HEAD','sequencer','index.lock','HEAD.lock')) and
+                    not os.path.lexists(work/'.dotest'), 'unfinished Git operation')
+            actual = guard.git(work,'rev-parse','--path-format=absolute',
+                               '--show-toplevel','--absolute-git-dir','HEAD')
+            require(actual.splitlines()==[os.fsencode(work),os.fsencode(gitdir),commit],
+                    'pinned checkout or Git directory redirected')
+        except Exception:
+            print('V5_HEAD_REJECTED',hashlib.sha256(path.encode()).hexdigest(),flush=True)
+            raise
+        return path
+    check_worktrees(guard,expected,inspect)
+
+
+def sync_detached(guard, aosp, launcher, expected, *, only=None):
+    """Repo --detach checks out even an identical detached HEAD. Prove it instead."""
+    from modal_offline_repo import V5_PATH, V5_REV
+    require(launcher==aosp/'.repo/repo/repo' and not launcher.is_symlink()
+            and launcher.is_file(), 'unexpected launcher')
+    if only is None:
+        require(len(expected)==1239, 'incomplete sync')
+        selected = expected
+        args = ()
+    else:
+        # Isolated single-project test only. The guest has no selector.
+        require(only==V5_PATH and expected[only]==V5_REV and
+                [path for path in expected if os.path.lexists(aosp/path)]==[only],
+                'unexpected partial candidate')
+        selected = {only:V5_REV}
+        args = (only,)
+    verify_detached(guard,aosp,selected)
+    print('V5_DETACHED_HEADS_VERIFIED',len(selected),flush=True)
+    guard.run(aosp,sys.executable,'-B',str(launcher),'sync','--no-interleaved',
+              '--local-only','--no-manifest-update','--fail-fast','-j','4',*args)
+    verify_detached(guard,aosp,selected)
+    print('V5_DETACHED_HEADS_PRESERVED',len(selected),flush=True)
+
+
 def mount_sync_shm(hostroot, end):
     """Private POSIX semaphore storage for Repo sync, only before chroot."""
     require(os.getpid()==1 and os.geteuid()==0, 'private preparation namespace required')

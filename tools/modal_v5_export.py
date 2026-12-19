@@ -139,6 +139,9 @@ if __name__ == '__main__':
                 if re.fullmatch(r'V5_REPO_TAG_COUNTS [0-9]{1,3} [0-9]{1,3}',s):
                     if len(diagnostics)<16:
                         diagnostics.append(s)
+                elif re.fullmatch(r'V5_HEAD_REJECTED [0-9a-f]{64}|V5_DETACHED_HEADS_(?:VERIFIED|PRESERVED) 1239',s):
+                    if len(diagnostics)<16:
+                        diagnostics.append(s)
                 elif re.fullmatch(r'V5_REPO_SYNC_EXIT -?[0-9]{1,3}',s):
                     if len(diagnostics) >= 16:
                         continue
@@ -148,12 +151,29 @@ if __name__ == '__main__':
                         diagnostics.append(s)
                 elif re.fullmatch(r'V5_RECEIPT [a-f0-9]{64}|PROOF_BYTES \d+ TARGET_BYTES \d+', s):
                     events.append(s)
-                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|V5_REPO_|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
+                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|V5_REPO_|V5_DETACHED_|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
                     events.append(re.match('[A-Z_0-9]+', s)[0][:90])
                 elif 'ManifestInvalidRevisionError' in s:
                     events.append('REPO_INVALID_REVISION')
                 elif 'Cannot checkout ' in s:
                     events.append('REPO_CHECKOUT_FAILED')
+                    match = re.search(r'Cannot checkout ([A-Za-z0-9_./+-]{1,256})(?=[: ]|$)',s)
+                    if match and len(diagnostics)<16:
+                        diagnostics.append('REPO_NAME_SHA256 '+hashlib.sha256(match[1].encode()).hexdigest())
+                elif re.search(r'index\.lock|HEAD\.lock|cannot lock ref',s):
+                    events.append('GIT_LOCK_ERROR')
+                elif 'post-checkout' in s:
+                    events.append('GIT_POST_CHECKOUT_ERROR')
+                elif 'Read-only file system' in s:
+                    events.append('GIT_READ_ONLY_FILESYSTEM')
+                elif 'No space left on device' in s:
+                    events.append('GIT_STORAGE_EXHAUSTED')
+                elif 'unable to write' in s or 'unable to create file' in s:
+                    events.append('GIT_WRITE_FAILED')
+                elif 'would be overwritten' in s:
+                    events.append('GIT_LOCAL_CONFLICT')
+                elif 'smudge filter' in s or 'filter-process' in s:
+                    events.append('GIT_FILTER_FAILURE')
                 elif 'unable to create thread' in s or "can't start new thread" in s:
                     events.append('REPO_THREAD_FAILED')
                 elif 'unable to access' in s or 'transport' in s and 'not allowed' in s:
