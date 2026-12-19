@@ -12,13 +12,19 @@ from modal_changed_layer import remaining, nonoverlap, real_directory, GIB
 from modal_compact_topology import CompactCapacity, qualify_views
 from modal_compact_layer import publish_scoped
 from modal_compact_completion import admit
-from modal_isolated_prepare import prepare_detached, CANDIDATE, TOOLS
+from modal_isolated_prepare import prepare_detached, CANDIDATE, TOOLS, PACK_INPUT
+from modal_offline_repo import V5_REV, V5_PACK
 from modal_companion_sources import PINS as COMPANION_PINS
 from modal_clean_host_root import PREFIX as ROOT_PREFIX
 from modal_retained_prepare import ROOT as DEPS_PREFIX
 
 # Provider configuration only; no calls to Sandbox.create or Volume creation.
 VOLUME_MOUNT='/andarium-volume'
+
+
+def pack_view(volume):
+    """Pin both the project commit and the already recovered Git pack."""
+    return (volume/'andarium-offline-inputs/v5'/V5_REV/V5_PACK, PACK_INPUT)
 
 
 def single_volume_mount(volume,*,expected_id):
@@ -79,6 +85,8 @@ def prepare_publish(*,volume,writer,generation,inputs,producer_roots,root_input,
               volume/DEPS_PREFIX.rstrip('/'):deps,volume/'aosp17':donor}
     required.update({volume/pin[0]:companion_gitdirs[name]
                      for name,pin in COMPANION_PINS.items()})
+    source,alias=pack_view(volume)
+    required[source]=alias
     if len(inputs)!=len(required) or dict(inputs)!=required:
         raise ValueError('original donor scope differs from exact retained paths')
     aliases=set(required.values())

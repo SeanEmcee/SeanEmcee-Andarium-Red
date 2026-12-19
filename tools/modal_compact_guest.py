@@ -11,7 +11,8 @@ import subprocess
 from modal_changed_layer import remaining, real_directory, nonoverlap, mounted
 from modal_checkpoint_transport import prefix
 from modal_compact_topology import mount_identity, reject_nested, qualify_views
-from modal_compact_runtime import prepare_publish, PhaseBudget, VOLUME_MOUNT
+from modal_compact_runtime import prepare_publish, PhaseBudget, VOLUME_MOUNT, pack_view
+from modal_offline_repo import Guard, verify_pack_input
 from modal_compact_completion import admit
 from modal_companion_sources import PINS as COMPANION_PINS
 from modal_prepare_guest import (BASE, LOWER, BACKING, CANDIDATE, HOSTROOT,
@@ -46,6 +47,17 @@ def setup_views(volume,writer,generation,inputs,deadline):
         real_directory(target.parent)
         if target.exists() or target.is_symlink():
             raise FileExistsError('local view target already exists')
+    # Refuse incomplete delivery before creating a generation. The producer
+    # rechecks the exact same bytes after the chroot's second read-only bind.
+    origin_pack,alias_pack=pack_view(volume)
+    if any(src==origin_pack or dst==alias_pack for src,dst in inputs):
+        if inputs.count((origin_pack,alias_pack))!=1:
+            raise ValueError('pack view redirected')
+        if {p.name for p in origin_pack.iterdir()}!={'objects'}:
+            raise ValueError('unexpected V5 pack delivery contents')
+        guard=Guard(240,1)
+        guard.deadline=min(deadline,guard.deadline)
+        verify_pack_input(guard,origin_pack/'objects')
     # Recheck the externally admitted root immediately before generation writes.
     if mount_identity(volume,readonly=False,provider_root=True)!=mid:
         raise ValueError('provider root mount changed before generation creation')
@@ -87,6 +99,11 @@ def layout(volume,views):
     return root,deps,donor,gitdirs,inputs
 
 
+def protected_layout(volume,views):
+    root,deps,donor,gitdirs,inputs=layout(volume,views)
+    return root,deps,donor,gitdirs,[*inputs,pack_view(volume)]
+
+
 def run_guest(*,volume,views,writer,scratch,generation,plan,evidence,budget,deadline):
     if os.geteuid()!=0 or os.uname().machine!='x86_64':
         raise ValueError('exclusive x86_64 root VM required')
@@ -103,7 +120,7 @@ def run_guest(*,volume,views,writer,scratch,generation,plan,evidence,budget,dead
     real_directory(views)
     real_directory(scratch)
     nonoverlap(volume,views,scratch,writer,IMAGE.parent,HOSTROOT,LOWER,BACKING,CANDIDATE,TOOLS)
-    root,deps,donor,gitdirs,inputs=layout(volume,views)
+    root,deps,donor,gitdirs,inputs=protected_layout(volume,views)
     live=setup_views(volume,writer,generation,inputs,preflight_end)
     try:
         def check_views():

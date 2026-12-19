@@ -131,6 +131,7 @@ def runtime():
     gitdirs={'producer':Path('/fixture-producer-git'),'Kernarium':Path('/fixture-kernarium-git')}
     inputs=[(vol/rt.ROOT_PREFIX.rstrip('/'),root_input),(vol/rt.DEPS_PREFIX.rstrip('/'),deps),
             (vol/'aosp17',donor)]+[(vol/pin[0],gitdirs[name]) for name,pin in rt.COMPANION_PINS.items()]
+    inputs.append(rt.pack_view(vol))
     lower=Path('/fixture-lower');backing=Path('/fixture-backing')
     roots=[a for _,a in inputs]+[lower,backing,rt.CANDIDATE,rt.TOOLS]
     args=dict(volume=vol,writer=Path('/fixture-writer'),generation=GEN,inputs=inputs,producer_roots=roots,
@@ -148,7 +149,9 @@ def runtime():
         assert a[7]==pub and a[8]==30 and kw['capacity'] is PLAN
         return 'a'*64,100
     with patch.object(rt,'qualify_views',return_value=(1,2,3)),patch.object(rt,'admit'),patch.object(rt,'prepare_detached',side_effect=prepare),patch.object(rt,'publish_scoped',side_effect=publish_scoped):
-        reject(lambda:rt.prepare_publish(**(args|{'inputs':inputs[:-1]})))
+        for index in range(len(inputs)):
+            reject(lambda:rt.prepare_publish(**(args|{'inputs':inputs[:index]+inputs[index+1:]})))
+        reject(lambda:rt.prepare_publish(**(args|{'inputs':inputs[:-1]+[(vol/'other',rt.PACK_INPUT)]})))
         assert calls==[]
         reject(lambda:rt.prepare_publish(**(args|{'producer_roots':roots[:-1]})))
         assert calls==[]
