@@ -1,0 +1,156 @@
+"""Run the sealed compiler with a read-only source view and exclusive, capped output."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from time import monotonic
+import zipfile
+
+from modal_changed_layer import run, remaining, readonly_mount, real_directory
+from modal_compact_topology import mount_identity, reject_nested
+from modal_v5_compile import build_from_retained, require, SCRATCH
+from modal_prepare_guest import RETAINED
+
+VOLUME = Path('/andarium-volume')
+CAP = 1536 * 1024**2
+MEMBERS = ('release-manifest.json', 'guest/system.img', 'boot/kernel-command-line.txt',
+           'guest/partition-layout.json')
+PREFIX = 'andarium-v5-1001-eef27f3'
+CHUNK = 1024**2
+
+
+def hash_file(path, end):
+    require(path.resolve(strict=True) == path and path.is_file() and path.stat().st_size > 0,
+            'unexpected output type')
+    digest = hashlib.sha256()
+    with path.open('rb') as f:
+        while part := f.read(CHUNK):
+            remaining(end)
+            digest.update(part)
+    return digest.hexdigest()
+
+
+def package(proof, end):
+    # Guest proof only. Archive creation and all readback occur before publication.
+    archive = SCRATCH / 'proof.zip'
+    with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=5) as z:
+        for name in MEMBERS:
+            path = proof / name
+            require(path.resolve(strict=True) == path and path.is_file() and path.stat().st_size,
+                    'invalid proof member')
+            remaining(end)
+            z.write(path, name)
+    with zipfile.ZipFile(archive) as z:
+        require(tuple(z.namelist()) == MEMBERS, 'proof membership')
+        for name in MEMBERS:
+            h = hashlib.sha256()
+            with z.open(name) as f:
+                while data := f.read(CHUNK):
+                    remaining(end)
+                    h.update(data)
+            require(h.hexdigest() == hash_file(proof / name, end), 'proof archive mismatch')
+    return archive
+
+
+def export(target, proof, end, check):
+    generation = VOLUME / PREFIX
+    archive = package(proof, end)
+    required = archive.stat().st_size
+    print('PROOF_BYTES', required, 'TARGET_BYTES', target.stat().st_size, flush=True)
+    files = {'proof.zip': archive}
+    if required + target.stat().st_size + 65536 <= CAP:
+        files['target-files.zip'] = target
+    require(required + 65536 <= CAP, 'proof exceeds storage')
+    receipt = {name: [p.stat().st_size, hash_file(p, end)] for name, p in files.items()}
+    receipt['target_sha256'] = hash_file(target, end)
+    receipt['disk_sha256'] = hash_file(proof / 'guest/system.img', end)
+    raw = json.dumps(receipt, sort_keys=True, separators=(',', ':')).encode()
+    require(len(raw) < 2048, 'receipt size')
+    check()
+    generation.mkdir(mode=0o700, exist_ok=False)
+    real_directory(generation)
+    for name, path in files.items():
+        size, digest = receipt[name]
+        with path.open('rb') as src, (generation / name).open('xb') as dst:
+            count = 0
+            while data := src.read(CHUNK):
+                remaining(end)
+                count += len(data)
+                require(count <= size and dst.write(data) == len(data), 'write length')
+            require(count == size, 'short file')
+        require(hash_file(generation / name, end) == digest, 'persistent readback')
+    check()
+    with (generation / 'receipt.json').open('xb') as f:
+        require(f.write(raw) == len(raw), 'short receipt')
+    run(end, 'sync', str(VOLUME))
+    check()
+    print('V5_RECEIPT', hashlib.sha256(raw).hexdigest(), flush=True)
+
+
+def main(seconds):
+    require(600 <= seconds <= 12480 and os.geteuid() == 0, 'external deadline')
+    end = monotonic() + seconds
+    original = mount_identity(VOLUME, readonly=False, provider_root=True)
+
+    def check():
+        remaining(end)
+        require(mount_identity(VOLUME, readonly=False, provider_root=True) == original,
+                'volume changed')
+        reject_nested(VOLUME)
+
+    check()
+    require(not os.path.lexists(VOLUME / PREFIX), 'generation exists')
+    # No root or donor writes during preparation or compilation.
+    RETAINED.mkdir(mode=0o700, exist_ok=False)
+    run(end, 'mount', '--bind', str(VOLUME), str(RETAINED))
+    try:
+        run(end, 'mount', '-o', 'remount,bind,ro,nodev,nosuid', str(RETAINED))
+        view = readonly_mount(RETAINED)
+        require(os.path.samefile(RETAINED, VOLUME), 'input identity')
+        check()
+        print('READONLY_SOURCE_VIEW_PASS', flush=True)
+        target, proof = build_from_retained(min(monotonic() + 12000, end - 420))
+        require(readonly_mount(RETAINED) == view, 'source changed')
+    finally:
+        run(end, 'umount', str(RETAINED))
+    export(target, proof, end, check)
+
+
+if __name__ == '__main__':
+    # Keep private build output on temporary root only. Return phase markers and
+    # source line numbers, never arbitrary filenames, contents or environment.
+    log = Path('/andarium-v5-compiler.log')
+    if len(sys.argv) == 3 and sys.argv[1] == '--private':
+        main(int(sys.argv[2]))
+    elif len(sys.argv) == 2:
+        timeout = int(sys.argv[1])
+        require(600 <= timeout <= 12480, 'deadline')
+        with log.open('xb') as out:
+            result = subprocess.run([sys.executable, '-B', '-u', __file__, '--private', str(timeout)],
+                                    stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
+        events = []
+        with log.open('rb') as stream:
+            for line in stream:
+                s = line[:512].decode('utf-8', 'replace').strip()
+                if re.fullmatch(r'V5_RECEIPT [a-f0-9]{64}|PROOF_BYTES \d+ TARGET_BYTES \d+', s):
+                    events.append(s)
+                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
+                    events.append(re.match('[A-Z_0-9]+', s)[0][:90])
+                elif m := re.match(r'File ".*/(modal_[a-z0-9_]+\.py)", line (\d+)', s):
+                    events.append('FRAME ' + ' '.join(m.groups()))
+                elif m := re.match(r'(\w+(?:Error|Exception)):', s):
+                    events.append('ERROR_CLASS ' + m[1][:60])
+                elif m := re.search(r'\[\s*(\d+)/(\d+)\]', s):
+                    if events and events[-1].startswith('NINJA '):
+                        events.pop()
+                    events.append('NINJA ' + ' '.join(m.groups()))
+                if len(events) > 120:
+                    del events[:40]
+        for event in events[-60:]:
+            print(event, flush=True)
+        sys.exit(result.returncode)
+    else:
+        raise SystemExit(2)
