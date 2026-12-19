@@ -17,11 +17,12 @@ MARKERS = ('GUEST_PREFLIGHT_PINNED_PROJECTS_PASS','ACTUAL_MODAL_MOUNT_AND_CAPACI
            'OFFLINE_REAL_REPO_LOCAL_SYNC_AND_PINS_PASS','OFFLINE_LFS_FILES_VERIFIED',
            'ISOLATED_ORIGINAL_PRODUCER_PASS','ACTUAL_DETACHED_LAYER_IDENTITY',
            'ISOLATED_RESTORED_ORIGINAL_PRODUCER_PASS','COMPILED_RED_ANDROID17_UNSIGNED_PROOF')
+PHASES = ('status','ls-tree','cat-file','rev-parse','checkout','read-tree','lfs','diff-files','update-index')
 PROCS = ('git','python3','java','ninja','soong_build','clang','clang++','rustc','ld.lld','bash')
 PROGRAM = r"""
 import json,os,re,stat,sys,time
 from pathlib import Path
-markers,names = json.loads(sys.argv[1])
+markers,names,phases = json.loads(sys.argv[1])
 def sample():
     fd=os.open('/andarium-v5-compiler.log',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as f:
@@ -33,6 +34,8 @@ def sample():
             head+=f.read(2**18)
     rows=head.splitlines()
     result={m:sum(x.startswith(m.encode()) for x in rows) for m in markers}
+    result['missing_reports']=sum(bool(re.match(rb'^PINNED_GIT_BLOBS .* missing=[1-9]',x)) for x in rows)
+    result['lfs_verified']=sum(x.startswith(b'LFS_PROJECT_VERIFIED ') for x in rows)
     tasks=re.findall(rb'\[\s*(\d{1,9})/(\d{1,9})\]',head)
     if tasks:
         result['completed'],result['tasks']=map(int,tasks[-1])
@@ -46,6 +49,14 @@ def sample():
             name=(entry/'comm').read_bytes()[:32].decode('ascii','ignore').strip()
             if name in names:
                 result[name]=result.get(name,0)+1
+                if name=='git':
+                    with (entry/'cmdline').open('rb') as cmd:
+                        args=cmd.read(1024).split(b'\0')
+                    for phase in phases:
+                        if phase.encode() in args[1:14]:
+                            key='git_'+phase
+                            result[key]=result.get(key,0)+1
+                            break
                 counters=(entry/'io').read_bytes()[:512]
                 for key in ('rchar','wchar'):
                     v=re.search(rb'^'+key.encode()+rb': (\d+)',counters,re.M)
@@ -79,13 +90,13 @@ def main(modal):
         print('WRITER_ENDED')
         return
     require([s.object_id for s in modal.Sandbox.list()]==[WRITER])
-    p=sb.exec('python3','-I','-B','-S','-c',PROGRAM,json.dumps([MARKERS,PROCS]),timeout=22)
+    p=sb.exec('python3','-I','-B','-S','-c',PROGRAM,json.dumps([MARKERS,PROCS,PHASES]),timeout=22)
     result=''
     for item in p.stdout:
         result+=item
         require(len(result)<4096)
     require(p.wait()==0 and len(result.splitlines())==2)
-    allowed=set(MARKERS+PROCS+('completed','tasks','log_bytes','age_seconds','free_mib','rchar','wchar'))
+    allowed={'git_'+p for p in PHASES}|set(MARKERS+PROCS+('missing_reports','lfs_verified','completed','tasks','log_bytes','age_seconds','free_mib','rchar','wchar'))
     for line in result.splitlines():
         values=json.loads(line)
         require(set(values)<=allowed and all(type(v) is int and 0<=v<2**63 for v in values.values()))
