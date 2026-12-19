@@ -111,7 +111,7 @@ def main(modal):
     sb=modal.Sandbox.from_name('andarium-red-snapshot-validation',NAME,environment_name='main')
     import re
     writer=sb.object_id
-    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer!='sb-01MA6B3709CNCYD5RTRRBVN1N5')
+    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer=='sb-01MA6E8ABPJR06W1END45NH7GX')
     print('CORRECTED_WRITER',writer,flush=True)
     if sb.poll() is not None:
         print('WRITER_ENDED')

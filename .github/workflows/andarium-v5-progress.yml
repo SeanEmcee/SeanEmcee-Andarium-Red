@@ -17,7 +17,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == '2223c30dc9d246e4bac609be2a8541d8190646a9' &&
+      github.event.before == 'eeda5948693d5650a5ef486cf15225ab8c6dda96' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: ubuntu-24.04
     timeout-minutes: 4
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 2223c30dc9d246e4bac609be2a8541d8190646a9
+          test "$(git rev-parse HEAD^)" = eeda5948693d5650a5ef486cf15225ab8c6dda96
           test "$(git hash-object tools/modal_compact_credit_budget.py)" = 7456db15310229a7167f2b3b9cdd1bfbd0cf9079
           test "$(git hash-object tools/modal_qualification_admission.py)" = 7a1ce099c0ad91eea3a50c3844376dc2e9b52c74
           test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
