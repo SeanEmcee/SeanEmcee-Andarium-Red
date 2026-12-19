@@ -1,0 +1,118 @@
+name: Andarium V5 iPhoneOS Android runtime frameworks
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-runtime.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-v5-runtime
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '1562e07d56c0635c94f8699260beb6b571e46cfd' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: xcode-27
+    # The live host reads CMMotionManager.authorizationStatus on iOS 27.2+.
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Check public standard Apple runner and exact parent
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(git rev-parse HEAD^)" = 1562e07d56c0635c94f8699260beb6b571e46cfd
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
+          xcodebuild -version
+          test "$(xcodebuild -version | tail -1)" = "Build version 27B52"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          jdk="$(/usr/libexec/java_home -v 17)"
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: imxieyi/Kernarium
+          ref: fbe12ee72d195f0241c4fc24090a98b259026604
+          persist-credentials: false
+          path: .build/Kernarium
+      - name: Integrate Andarium changes and check actual Android and iOS sources
+        run: |
+          set -euo pipefail
+          k="$PWD/.build/Kernarium"
+          test "$(git -C "$k" rev-parse HEAD^{tree})" = 4bbe785cc473594874a0067b6281aa7c9d81f179
+          test -z "$(git -C "$k" status --porcelain)"
+          javac -version
+          bash scripts/first_build.sh "$k"
+          git -C "$k" diff --stat
+      - name: Recover the successful device build and verify the existing LibZstd slices
+        env:
+          READ_ARTIFACT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/ios.zip"
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 90 --max-filesize 5416340 -H "Authorization: Bearer $READ_ARTIFACT" -o "$archive" "https://api.github.com/repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/artifacts/17288415931/zip"
+          echo "86555a287632ed09b80f8165501ed12182b825476b395193cbc0598866329288  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP/reused"
+          cd "$RUNNER_TEMP/reused"
+          echo "132ec846b53d79e83567be4c67e6e0fab96e4c35ba4e31cc0cb128d5ff1e347e  Andarium.o" | shasum -a 256 -c -
+          echo "c362f54b99d77631446a9a818c0e032c03362a841e3450163f59445c4054e092  RuntimeLoader.o" | shasum -a 256 -c -
+          echo "e1d18065d5ddd2861081eca559790c1b823d2fa3e2d96ac1f90779c91b0e9260  ios-zstd/LibZstd.xcframework/ios-arm64/LibZstd.framework/LibZstd" | shasum -a 256 -c -
+          cd "$GITHUB_WORKSPACE/.build/Kernarium"
+          mkdir -p .build/dependencies
+          test ! -e .build/dependencies/ios-zstd
+          mv "$RUNNER_TEMP/reused/ios-zstd" .build/dependencies/
+          dependencies/build-ios-zstd.sh --verify-only
+      - name: Reuse the authenticated ABI29 kernel and verify both original descriptors
+        run: |
+          set -euo pipefail
+          kernel=android-6.18-arm64-4k-20261119-6.18.60-ca1
+          k="$PWD/.build/Kernarium"
+          common="$k/kernel/common"
+          python3 -B scripts/download_verified_kernel_circleci.py
+          mkdir -p "$k/.build/kernel/artifacts"
+          out="$k/.build/kernel/artifacts/$kernel"
+          test ! -e "$out"
+          mv ".build/$kernel" "$out"
+          python3 -B "$common/artifacts/verify-kernel-artifact.py" --artifact "$out" --common-root "$common" --abi-metadata "$common/abi/identity.env" --kernel-metadata "$k/kernel/mainline-6.18/patches/metadata.env"
+          python3 -B "$common/artifacts/verify-kernel-artifact.py" --artifact "$out" --common-root "$common" --abi-metadata "$common/abi/identity.env" --compatible --expected-family android-6.18 --expected-slice arm64 --expected-release-series 6.18 --descriptor "$k/kernel/mainline-6.18/artifacts/accepted-android-4k.env"
+      - name: Build pinned GPU, network and storage dependencies on the disposable runner
+        env:
+          ANDARIUM_REUSE_V5_ZSTD: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: bash scripts/prepare_kernarium_ios_dependencies.sh "$PWD/.build/Kernarium"
+      - name: Compile and validate the genuine Android runtime and device frameworks
+        run: |
+          set -euo pipefail
+          cd .build/Kernarium
+          cmake --preset kernarium-ios-device-android
+          cmake --build --preset kernarium-ios-device-android
+          Kernarium/scripts/package-ios-frameworks.sh --runtimes android
+          python3 "$GITHUB_WORKSPACE/scripts/verify_ios_runtime_xcframeworks.py" --root "$PWD/.build/kernarium-xcframeworks" --kernarium "$PWD"
+          cd .build
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/runtime.tar.gz" kernarium-xcframeworks kernel/artifacts/android-6.18-arm64-4k-20261119-6.18.60-ca1
+          shasum -a 256 "$RUNNER_TEMP/runtime.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: andarium-v5-runtime-${{ github.run_id }}
+          path: ${{ runner.temp }}/runtime.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: false

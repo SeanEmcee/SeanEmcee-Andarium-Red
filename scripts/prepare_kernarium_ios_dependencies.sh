@@ -42,7 +42,13 @@ export UML_IOS_STORAGE_DEPENDENCY_JOBS=4
 export UML_IOS_ZSTD_DEPENDENCY_JOBS=4
 
 echo "Fetching only exact upstream dependency revisions ..."
-for product in apple-gpu-vulkan-experiment ios-network ios-storage ios-compression; do
+products=(apple-gpu-vulkan-experiment ios-network ios-storage)
+if [[ "${ANDARIUM_REUSE_V5_ZSTD:-0}" == 1 ]]; then
+  dependencies/build-ios-zstd.sh --verify-only
+else
+  products+=(ios-compression)
+fi
+for product in "${products[@]}"; do
   dependencies/prepare.sh --product "$product"
 done
 
@@ -50,7 +56,11 @@ echo "Building the pinned, actual iOS device dependency prefixes ..."
 dependencies/build-apple-gpu.sh --platform ios --jobs 4
 dependencies/build-ios-network.sh --platform ios
 dependencies/build-ios-storage.sh
-dependencies/build-ios-zstd.sh
+if [[ "${ANDARIUM_REUSE_V5_ZSTD:-0}" == 1 ]]; then
+  dependencies/build-ios-zstd.sh --verify-only
+else
+  dependencies/build-ios-zstd.sh
+fi
 
 echo "Verifying built GPU prefix with Kernarium's own contract ..."
 dependencies/build-apple-gpu.sh --platform ios --verify-only
