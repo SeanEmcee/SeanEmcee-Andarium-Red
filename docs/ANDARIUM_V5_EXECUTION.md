@@ -5,7 +5,7 @@ The owner authorized autonomous recovery, integration, compilation, testing and 
 ## Source and rollback
 
 * Research base 36dfd9b9430232ffd5617dc77e7c4739de33ac4b. Readiness stays at a5e2ca6f8fa4b7d160af94109bf4554d63ca359c. All six preparation claims remain consumed. Do not replay historical owner files or replace the original snapshot.
-* The isolated branch build/andarium-v5-guest-20261218 adds only new files. Leaving the branch unused preserves the existing production behavior. No private Nexaris source, tokens or signing material belong in this repository.
+* The isolated branch build/andarium-v5-guest-20261218 contains the V5 changes. Its pre-recovery rollback point is 14105b96b70aabc9f8f851561cde57cdc6071cd1. Production remains unchanged. No private Nexaris source, tokens or signing material belong in this repository.
 * The new execution path admits the pinned guest component job on the standard public Ubuntu runner. The legacy production controller and inspection transport remain closed. A missing financial, transport, capacity, source or custody proof stops the corresponding operation.
 
 ## Actual hosted evidence
@@ -20,14 +20,55 @@ The owner authorized autonomous recovery, integration, compilation, testing and 
 2. [Runtime job 136045520174](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/44663014989/job/136045520174) passed the earlier ABI29 kernel and iPhoneOS XCFramework stages at 46d252bf087411be9a4dfe2013f321a06bc566c4. Full guest-host compilation and packaging were skipped. No artifacts were listed on recheck. Host display conversion has since changed. Revalidate runtime materials before reuse.
 3. [Storage job 155570977992](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50420991600/job/155570977992) on cee71349705d2601036f91e162d5b7bfa611c7ca read cache usage and inventory, then received HTTP 402 for the storage limit. No source request or cache mutation. Revisit only on changed evidence.
 
-## Next admission
+## Earlier admission state before recovery
 
 Verify the authenticated Modal dashboard, credit coverage, current meter, storage, workspace egress, independent financial observer and idle capacity before any resource use. Preserve the USD 30 monthly cap, USD 0 out-of-pocket, USD 25 plus USD 2 reservations, strict storage below 150 GiB, egress below 1 GiB, checkpoint reservations, and 32 MiB inspection ceiling including 7 MiB cleanup. A sign-in alone grants no execution proof.
 
-The WSL candidate lacks qualified pending traffic bounds. Do not run it. Recovery must independently authenticate the exact build-tools commit 9b6c8c6a2f582a9d7817fd8275c8014959c60cc4, root ea52996a4beaea187e897b10ce36bcb913b92e02 and 2490-blob inventory. Only one 19-byte reference is proven. The local acquisition limits remain 2 GiB measured traffic, 4 GiB temporary storage, 15 minutes, no transaction retries. No full source preflight, Soong image, full Nexaris IPA, signing or iPhone boot is established by the component job.
+The WSL candidate lacks qualified pending traffic bounds. Do not run it. Recovery must independently authenticate the exact build-tools commit 9b6c8c6a2f582a9d7817fd8275c8014959c60cc4, root ea52996a4beaea187e897b10ce36bcb913b92e02 and 2490-blob inventory. At this stage only a 19-byte reference was proven. The hosted recovery below supersedes that result. The local acquisition limits remain 2 GiB measured traffic, 4 GiB temporary storage, 15 minutes, no transaction retries. No full source preflight, Soong image, full Nexaris IPA, signing or iPhone boot is established by the component job.
 
 ## Authenticated account check — December 18 Pacific time
 
 [Read-only job 155581845218](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50424269718/job/155581845218) on 108dd212ce19c2fe0c7dea638f5a148c8e8cc50d verified the SDK wheel and original financial code, reconciled the dashboard with the workspace billing API and confirmed the storage offset. The check succeeded. The original production preparation calculation rejected the prospective reservation. This was a decision on the existing 1,200-second profile. No provider compute was requested, no Volume content was read and no preparation attempt was consumed. The workflow is limited to the original push and cannot serve as a reusable authorization.
 
 The dashboard showed an idle workspace and the retained Volume. The displayed size refreshes daily. The named Images list cannot establish whether an unnamed snapshot is restorable. Do not infer a missing snapshot from that view. Keep the live guard and the original financial contracts intact. Do not resubmit the old generation. For a new preparation plan, require actual source recovery, a fresh independent check of both resource and gross exposure, and sufficient measured capacity for the full transaction including verification and cleanup.
+
+## 1. Preparation and financial result
+
+[Account job 155609989301](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50432745688/job/155609989301) at a6a04053c9218ac161d110e739f8cf605ddf3257 verified the pinned 1.6.4 SDK, public create signature binding, unchanged monetary policy, zero billed, and storage offset. The 1200-second calculation failed. The 1080-second proposal passed with both compute reservations included. This was an estimate for preparation only. It is neither an observed runtime nor current launch authority.
+
+The launcher caps the provider timeout at 1080 seconds and can shrink it to 1020, with 240 for preflight, at least 600 for production of the layer, and 180 for publication including commit. Independent readback retains 180 seconds and creation retains a 30-second margin. The controller now stages the exact 29 sources via a single copy and a single verification command, with aggregate and individual SHA-256 verification before entry. Local isolated staging tested 344869 actual bytes and rejected corruption, overwrite and receipt substitution. The historical 1200-second credit receipts still use their original verifier. A fresh transaction must bind the 1080-second proof throughout admission, guest execution, receipts and settlement. No past generation can be submitted again.
+
+## 2. Recovered project
+
+[Acquisition job 155611041988](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50433069378/job/155611041988) at a32f25b211fd6ad8dca36c31bb309fa6ba60fa72 obtained one official depth-one Git pack, verified all 2490 distinct blobs (1080927065 bytes), the pinned commit and root, historical paths, reference content and full inventory, and passed strict native Git validation. No automatic transaction retry. The 3 GiB scratch mount was released.
+
+| Record | SHA-256 |
+| --- | --- |
+| All sorted object IDs | ec4bd373f8478dca24f4c2d6eeacfdb74c535d3662b5cab97897c021f642983e |
+| Pack, 400215705 bytes | 4215334222199a44bb43d376c3ec060464aded4dac8fec498be68fbe0626dbf0 |
+| receipt.json | 893c830e761a5d530d560829fa7378e3c5fb34a501dc40a19adf857714378597 |
+| [Input artifact 17286154350](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50433069378/artifacts/17286154350), 400642279 bytes | 8d0deca8185a4acfcd7df930f891f64e3d0a1b7162f199f4932c2a2d9a4336e3 |
+
+The acquisition supervisor measured non-loopback RX 416658580 and TX 2596333 bytes, TCP RX 401296342, and 334304 packets over 1889 observations. Including 128 bytes per reported packet, it charged 462045825 bytes. Adding uncertainty 134217728 and pending 33554432 gives 629817985 bytes against 2147483648. Maximum sampled gap 0.052 s rounded up. This is measured runner traffic with allowances. It cannot prevent a physical-wire overrun. GitHub artifact storage and subsequent build input retrieval are separate from the Android transaction. No Modal traffic allowance was used for this acquisition.
+
+## 3. Verified offline build
+
+[Build job 155612222540](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50433429656/job/155612222540) at d729a7f11008e5ebd6659d66222ef6cb13b34a73 verified the retained ZIP and receipt, reconstructed the index, independently rehashed the restored repository, and checked a clean project with the network disabled. The original inventory routine found 2490 blobs, zero missing, and zero bytes imported as loose objects. The checkout contained 7201 files totaling 1220807570 bytes. Its Ninja 1.9.0.git, SHA-256 645edd9a2b0294290c1d8331d4e8698c93625673b01e33ef25b79754badb6ad8, ran the guest build with Android 37.2, Build Tools 37.0.0 and javac 17.0.21.1.
+
+| Output | SHA-256 |
+| --- | --- |
+| TwoyiRedLauncher-unsigned.apk | b75e2b18c8cb58eea40ec218d8439290d8108e260945b788ae24f51a066dfeed |
+| TwoyiRedClipboard-unsigned.apk | 15ebc0e9c08a87ac62e9e59bf00a62591b4ea90a47c078276f483266fc9b385d |
+| [Guest artifact 17286787542](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50433429656/artifacts/17286787542), 3700509 bytes | ad59b76f5c3127f78727e209e8c7117a1fdecede3f4903f2695a903b38ab5ff1 |
+
+Both GitHub artifacts expire January 1, 2027 Pacific time. Keep the ZIP digests and use these exact build inputs for restoration. No further Google fetch is needed while a verified copy exists.
+
+## 4. Remaining build boundary
+
+The isolated checkout proves the project can supply a build. It does not establish the state of the protected snapshot or the rest of the Android manifest. Reuse the sealed project as a project input on a new disposable candidate. The original 1 GiB loose-object allowance cannot hold all decoded objects. Do not increase it. Preserve the 1006895104-byte checkpoint transfer reservation and separate 33554432-byte inspection envelope, leaving at most 33292287 additional bytes under the strict 1 GiB ceiling before other usage. A generic transfer charged at full pack size cannot fit. [Modal documents the Volume exemption](https://modal.com/docs/guide/network-egress-billing), but the exact route, overhead, existing storage and unreported activity still need independent admission. No Volume write, snapshot change, VM launch or production promotion occurred.
+
+Next verify delivery to the isolated candidate and the full source manifest with a fresh independent usage window and single-use claim. The full Soong build, system image, guest-host integration, IPA and device boot remain outstanding. Never treat guest component success as those milestones.
+
+## Verification scope
+
+Seven new local methods passed on the built revision, including the exact financial boundary, controller and provider timeouts, observer counter failures, and guest batch readback. Focused historical credit, command protocol, snapshot binding, cleanup and orchestration checks passed, as did the eleven launcher lifecycle cases. The local environment lacked the Modal SDK and an original production workflow push event. There was no combined historical suite run. The separate hosted observation checked the SDK signature without creating a Sandbox. No estimate substitutes for timing on an allocated writer.
