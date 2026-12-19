@@ -18,7 +18,7 @@ VOLUME = Path('/andarium-volume')
 CAP = 1536 * 1024**2
 MEMBERS = ('release-manifest.json', 'guest/system.img', 'boot/kernel-command-line.txt',
            'guest/partition-layout.json')
-PREFIX = 'andarium-v5-1001-eef27f3'
+PREFIX = 'andarium-v5-1001-540fdd2'
 CHUNK = 1024**2
 
 
@@ -132,12 +132,16 @@ if __name__ == '__main__':
             result = subprocess.run([sys.executable, '-B', '-u', __file__, '--private', str(timeout)],
                                     stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
         events = []
+        diagnostics = []
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
-                if re.fullmatch(r'V5_RECEIPT [a-f0-9]{64}|PROOF_BYTES \d+ TARGET_BYTES \d+', s):
+                if re.fullmatch(r'V5_DIRTY [0-9a-f]{64}(?: [0-9]{1,7}){5}|V5_PROJECT_CHECKOUT_VERIFIED 7201 1220807570 MISSING [0-9]{1,4}|V5_PROJECT_CHECKOUT_PRESENT',s):
+                    if len(diagnostics) < 16:
+                        diagnostics.append(s)
+                elif re.fullmatch(r'V5_RECEIPT [a-f0-9]{64}|PROOF_BYTES \d+ TARGET_BYTES \d+', s):
                     events.append(s)
-                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
+                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
                     events.append(re.match('[A-Z_0-9]+', s)[0][:90])
                 elif m := re.match(r'File ".*/(modal_[a-z0-9_]+\.py)", line (\d+)', s):
                     events.append('FRAME ' + ' '.join(m.groups()))
@@ -152,7 +156,7 @@ if __name__ == '__main__':
                     events.append('NINJA ' + ' '.join(m.groups()))
                 if len(events) > 120:
                     del events[:40]
-        for event in events[-60:]:
+        for event in events[-50:] + diagnostics:
             print(event, flush=True)
         sys.exit(result.returncode)
     else:

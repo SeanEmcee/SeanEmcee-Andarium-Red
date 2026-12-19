@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "1b37b723f2cce7ea92277371a29c0e5f907a4dd6cd2d0bd80476f298107e8d8d"
+COMPILER_INDEX = "cdd6b8252aed0633c48d78df1ce8ef8579dad7ad7d199c434c39027010bfd462"
 
 
 def compiler_bundle(root):
@@ -76,6 +76,32 @@ def compiler_bundle(root):
         raise ValueError('private setup changed')
     files[name] = old.replace(anchor, b'    from modal_v5_compile import mount_worktree\n'
                               b'    mount_worktree(hostroot, end)\n' + anchor)
+    # V5 gets 32 cores. Process 16 read-only operations at once and drain
+    # the entire window before any serial import or LFS materialization.
+    # This leaves the original four-reader compact path unchanged.
+    repo = 'modal_offline_repo.py'
+    data = files[repo]
+    if hashlib.sha256(data).hexdigest() != '1f6c8e044d3ea63111c75e9873618df78151e628f3ce347e448a3a300d52c64e':
+        raise ValueError('offline reader changed')
+    edits = (
+        (b'At most four read-only checks', b'At most sixteen read-only checks'),
+        (b'Bound discovery to four readers', b'Bound discovery to sixteen readers'),
+        (b'ThreadPoolExecutor(max_workers=4)', b'ThreadPoolExecutor(max_workers=16)'),
+        (b'range(0,len(entries),4)', b'range(0,len(entries),32)'),
+        (b'entries[offset:offset+4]', b'entries[offset:offset+32]'),
+        (b"        if guard.git(aosp/path,'status','--porcelain','--untracked-files=normal'):",
+         b"        status=guard.git(aosp/path,'status','--porcelain','--untracked-files=normal')\n"
+         b"        if status:\n"
+         b"            codes=[line[:2] for line in status.splitlines()]\n"
+         b"            print('V5_DIRTY',hashlib.sha256(path.encode()).hexdigest(),len(codes),"
+         b"codes.count(b' D'),codes.count(b'D '),codes.count(b' M'),codes.count(b'??'),flush=True)"),
+    )
+    for before, after in edits:
+        if data.count(before) != 1:
+            raise ValueError('offline reader anchor')
+        data = data.replace(before, after)
+    compile(data, repo, 'exec')
+    files[repo] = data
     if sum(map(len, files.values())) > SOURCE_CAP:
         raise ValueError('oversized compiler bundle')
     compile(files[name], name, 'exec')

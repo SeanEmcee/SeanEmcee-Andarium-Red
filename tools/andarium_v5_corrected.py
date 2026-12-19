@@ -1,0 +1,291 @@
+"""One owner-approved December V5 build. No automatic retry or signing."""
+from datetime import datetime, timezone
+from decimal import Decimal as D
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+from time import monotonic
+import traceback
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from andarium_v5_cycle import require, past_cost, PREVIOUS
+from andarium_v5_stage import compiler_bundle, stage_compiler
+from andarium_v5_candidate import unpack
+import modal_compact_credit_budget as billing
+from modal_volume_inspection_contract import capacity_screen, CHECKPOINT_EGRESS, CHECKPOINT_STORAGE
+from modal_compact_runtime import single_volume_mount
+from modal_vm_qualification import inspect_provider, VOLUME
+from modal_existing_input_evidence import SNAPSHOT
+from modal_qualification_admission import ROOT_IMAGE
+from modal_offline_repo import V5_FILES
+from modal_v5_export import CAP, PREFIX
+from modal_changed_layer import remaining
+
+PARENT = '540fdd2d97ee3a8e3714ff11b48687a195960a50'
+VID = 'vo-qMUpcfTdKql3qArt9rksTX'
+UNTIL = datetime(2026, 12, 19, 4, 25, tzinfo=timezone.utc)
+# This is the residual authorization. Hold another two cents against
+# rounding of the displayed 1.31/3.82 usage delta, independent of rate error.
+LIMIT = D('19.49')
+PRIOR_RUN = 'sb-01MA65TYJYSVX0NG2T1CHHK9K8'
+HISTORY = PREVIOUS + (PRIOR_RUN,)
+EXPORT = '03abd6dc50e15e208b4680ba05d9732b1fde5afc82495ef75ead273f1c53b7ba'
+NAME = 'andarium-v5-540fdd2-1001'
+MIB = 1024**2
+
+
+def fresh():
+    now = datetime.now(timezone.utc)
+    require(datetime(2026, 12, 19, 4, 10, tzinfo=timezone.utc) <= now < UNTIL, 'window')
+
+
+def scope():
+    env = os.environ
+    require(env['GITHUB_REPOSITORY'] == 'SeanEmcee/SeanEmcee-Andarium-Red' and
+            env['GITHUB_REF'] == 'refs/heads/build/andarium-v5-guest-20261218' and
+            env['GITHUB_EVENT_NAME'] == 'push' and env['GITHUB_ACTOR_ID'] == '89365477' and
+            env['GITHUB_RUN_ATTEMPT'] == '1' and env['MODAL_ENVIRONMENT'] == 'main', 'event')
+    event = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
+    sha = env['GITHUB_SHA']
+    require(event['before'] == PARENT and event['after'] == sha and event['forced'] is False and
+            event['repository']['private'] is False and event['repository']['id'] == 1464535596 and
+            event['ref'] == env['GITHUB_REF'], 'event identity')
+    require(subprocess.check_output(['git','rev-list','--parents','-1','HEAD'],text=True).split()
+            == [sha,PARENT], 'source identity')
+    require(not subprocess.check_output(['git','status','--porcelain']), 'dirty checkout')
+    compiler_bundle(HERE)
+    require(hashlib.sha256((HERE/'modal_v5_export.py').read_bytes()).hexdigest() == EXPORT, 'export')
+    fresh()
+
+
+def capacity():
+    # Use the larger detail reading 146.0 (aggregate 142.7), age 14 days.
+    # Add a full display increment and a separate pending-write reserve.
+    # Inputs travel inbound to disposable root. Only mounted Volume I/O for output.
+    return capacity_screen(storage_used=156873680487, egress_used=10737419,
+        outstanding_storage=CAP + 128*MIB, outstanding_egress=16*MIB,
+        checkpoint_storage=CHECKPOINT_STORAGE, checkpoint_egress=CHECKPOINT_EGRESS)
+
+
+def observe(w):
+    return billing.validate_observation(billing.observation(w.billing.summary(cycle='2026-12')))
+
+
+def limits(obs, rates):
+    billing.validate_observation(obs)
+    cpu, mem = billing.rates_per_second(rates)
+    require(cpu == D('0.00003942') and mem == D('0.00000667'), 'rate change')
+    rate = 32*cpu + 64*mem
+    gross, used, error = [billing.number(obs[k]) for k in ('gross','compute_upper','uncertainty')]
+    require(gross >= D('3.01932453') and abs(used-D('3.82')) < D('0.01') and
+            abs(used + billing.number(obs['adjustments']['Credits'])) <= D('0.02'), 'credit mismatch')
+    # Keep the old gross check even though free Volume usage is fully offset.
+    # Allow for two more daily accruals and 390 seconds of pending compute.
+    daily = max(D('0.09'), rates['volume_storage_gib_month_cost'])*150 / 28
+    available = min(LIMIT-D('.02'), D(30)-gross-2*daily, D('26.18'), D(30)-used)-error
+    seconds = min(12600, int(available / rate)-390)
+    reserve = (seconds + 390)*rate + error
+    require(9000 <= seconds <= 12600 and reserve + D('2.53') <= D(22) and reserve <= LIMIT and gross+2*daily+reserve <= 30
+            and used+reserve <= 30 and reserve <= D('26.18'), 'uncovered exposure')
+    return seconds, rate, reserve
+
+
+def input_volume(modal):
+    v = modal.Volume.from_name(VOLUME, environment_name='main',create_if_missing=False)
+    v.hydrate()
+    require(v.object_id == VID, 'volume')
+    return v
+
+
+def admit(modal):
+    fresh()
+    capacity()
+    w = modal.Workspace.from_context()
+    w.hydrate()
+    require(w.name == 'seanemcee' and modal.__version__ == '1.6.4', 'workspace')
+    initial = observe(w)
+    rates = billing.rate_snapshot(w.billing.rates())
+    seconds, rate, reserve = limits(initial,rates)
+    app = inspect_provider(modal)
+    require(len(set(HISTORY)) == len(HISTORY) == 17, 'historical coverage')
+    for ident in HISTORY:
+        old = modal.Sandbox.from_id(ident)
+        require(old.object_id == ident and type(old.poll()) is int, 'job unresolved')
+    cost = past_cost(app,datetime(2026,12,1,tzinfo=timezone.utc),
+                     datetime.now(timezone.utc).replace(minute=0,second=0,microsecond=0))
+    require(abs(past_cost(app,datetime(2026,12,19,3,tzinfo=timezone.utc),
+                          datetime(2026,12,19,4,tzinfo=timezone.utc))-D('2.51')) < D('.01'),
+            'unreconciled previous window')
+    require(cost > 0 and abs(cost - billing.number(initial['resources']['Deployed Apps'])) < D('.01'),
+            'unmatched cost')
+    v = input_volume(modal)
+    root, image = modal.Image.from_id(ROOT_IMAGE), modal.Image.from_id(SNAPSHOT)
+    require(root.object_id == ROOT_IMAGE and image.object_id == SNAPSHOT, 'image')
+    mounts = single_volume_mount(v,expected_id=VID)
+    require(observe(w) == initial and billing.rate_snapshot(w.billing.rates()) == rates
+            and not list(modal.Sandbox.list()), 'unstable admission')
+    print('ADMISSION_PASS INCLUDED_ONLY MAX_PROVIDER_SECONDS', seconds,
+          'PENDING_INCLUSIVE_USD', reserve, 'PRIOR_TERMINATED', len(HISTORY), flush=True)
+    fresh()
+    return w,initial,rates,app,root,image,mounts,seconds,rate,reserve
+
+
+def command(sb, args, end, cap=256):
+    p = sb.exec(*args, timeout=int(remaining(end)))
+    raw = ''
+    for part in p.stdout:
+        remaining(end)
+        raw += part
+        require(len(raw.encode()) <= cap, 'response bound')
+    code = p.wait()
+    if code != 0:
+        print('GUEST_EXIT', code, flush=True)
+        for line in raw.splitlines()[-50:]:
+            if re.fullmatch(r'[A-Za-z0-9_ .]{1,116}',line):
+                print('GUEST',line,flush=True)
+        for part in p.stderr:
+            remaining(end)
+            for frame in re.findall(r'File ".*/(modal_[a-z_0-9]+\.py)", line (\d+)',part[:4096]):
+                print('GUEST_FRAME', *frame)
+        raise RuntimeError('guest failure')
+    remaining(end)
+    return raw
+
+
+def collect(modal, seal):
+    v = input_volume(modal)
+    data = bytearray()
+    for block in v.read_file(PREFIX+'/receipt.json'):
+        require(len(data)+len(block) <= 2048,'receipt bound')
+        data.extend(block)
+    require(hashlib.sha256(data).hexdigest()==seal,'receipt changed')
+    receipt = json.loads(data)
+    require(set(receipt) in ({'proof.zip','disk_sha256','target_sha256'},
+                {'proof.zip','disk_sha256','target_sha256','target-files.zip'}), 'receipt keys')
+    total = 65536
+    for name in ['proof.zip','target-files.zip']:
+        if name not in receipt:
+            continue
+        size,digest = receipt[name]
+        require(type(size) is int and 0 < size <= CAP-total,'output size')
+        total += size
+        h = hashlib.sha256()
+        count = 0
+        for block in v.read_file(PREFIX+'/'+name):
+            count += len(block)
+            require(count <= size,'read overrun')
+            h.update(block)
+        require(count==size and h.hexdigest()==digest,'remote hash')
+        print('INDEPENDENT_VOLUME_READBACK_PASS',name,count,digest,flush=True)
+    print('PROOF_RECEIPT_SHA256',seal,flush=True)
+
+
+def execute(modal, tmp):
+    scope()
+    w,initial,rates,app,root,image,mounts,seconds,rate,reserve = admit(modal)
+    baseline = billing.number(initial['compute_upper'])
+    start = monotonic()
+    end = start+seconds-90
+    stop, failed = threading.Event(), threading.Event()
+    sb = None
+    sid = None
+
+    def check():
+        current = observe(w)
+        elapsed = max(0,int(monotonic()-start))
+        compute = billing.number(current['compute_upper'])
+        gross = billing.number(current['gross'])
+        delta = compute-baseline
+        pending = max(0,seconds-elapsed)*rate + 390*rate + D('.02')
+        require(0 <= delta <= reserve and delta+pending+D('.02') <= LIMIT and
+                gross >= billing.number(initial['gross']) and gross+pending <= 30 and
+                compute+pending <= 30 and billing.rate_snapshot(w.billing.rates()) == rates,
+                'monitor refused')
+
+    def monitor():
+        while not stop.wait(120):
+            try:
+                check()
+                require(sb.object_id == sid, 'identity drift')
+                print('CREDIT_MONITOR_PASS',int(monotonic()-start),flush=True)
+            except BaseException:
+                failed.set()
+                print('CREDIT_MONITOR_STOP',flush=True)
+                if sb.object_id == sid:
+                    sb.terminate(wait=True)
+                return
+
+    watcher = threading.Thread(target=monitor,daemon=True)
+    try:
+        fresh()
+        print('ONE_CREATE_REQUEST', flush=True)
+        sb = modal.Sandbox.create('sleep','infinity',app=app,image=root,name=NAME,
+                cpu=(32,32),memory=(65536,65536),runtime='vm',timeout=seconds,
+                block_network=True,volumes=mounts,secrets=[])
+        sid = sb.object_id
+        require(sid not in HISTORY and re.fullmatch('sb-[A-Za-z0-9]+',sid),'sandbox identity')
+        print('BOUND_SANDBOX',sid,flush=True)
+        watcher.start()
+        sb.mount_image('/base-source',image)
+        command(sb,['mkdir','-p','/andarium-tools','/andarium-input-stage/objects/pack'],end)
+        stage_compiler(sb,tmp,end,command)
+        export = HERE/'modal_v5_export.py'
+        target = '/andarium-tools/'+export.name
+        sb.filesystem.copy_from_local(export,target)
+        require(command(sb,['sha256sum',target],end).split()==[EXPORT,target], 'export changed')
+        print('SEALED_COMPILER_DELIVERED',flush=True)
+        for name in sorted(V5_FILES):
+            remaining(end)
+            sb.filesystem.copy_from_local(tmp/'input/objects/pack'/name,
+                                          '/andarium-input-stage/objects/pack/'+name)
+        print('SOURCE_INPUT_DELIVERED', flush=True)
+        require(not failed.is_set(),'observer stopped')
+        check()
+        out = command(sb,['python3','-B','-u',target,str(min(12480,int(remaining(end))-30))],end,8192)
+        seals = re.findall(r'^V5_RECEIPT ([0-9a-f]{64})$',out,re.M)
+        require(len(seals)==1 and not failed.is_set(),'missing output')
+        print('OUTPUT_COMMITTED',seals[0],flush=True)
+    finally:
+        stop.set()
+        try:
+            if sb is not None:
+                require(sb.object_id==sid, 'termination identity')
+                if sb.poll() is None:
+                    sb.terminate(wait=True)
+                require(type(sb.poll()) is int, 'termination unresolved')
+                print('TERMINATED',sid,flush=True)
+            if watcher.is_alive():
+                watcher.join(timeout=30)
+            require(not watcher.is_alive() and not list(modal.Sandbox.list()), 'workspace not idle')
+        finally:
+            check()
+            print('RECONCILED_ZERO_BILLED_KEEP_PENDING_RESERVE', flush=True)
+    require(not failed.is_set(), 'financial monitor failed')
+    collect(modal,seals[0])
+    check()
+
+
+if __name__ == '__main__':
+    work = Path(os.environ['RUNNER_TEMP'])
+    if sys.argv[1:] == ['input']:
+        compiler_bundle(HERE)
+        unpack(work/'recorded.zip',work/'input')
+        print('RETAINED_PACK_AUTHENTICATED')
+    elif sys.argv[1:] == ['once']:
+        sys.path.append(str(work/'observer'))
+        import modal
+        try:
+            execute(modal,work)
+        except Exception as exc:
+            for frame in traceback.extract_tb(exc.__traceback__):
+                if Path(frame.filename).name in ('andarium_v5_corrected.py','andarium_v5_stage.py'):
+                    print('STOP_FRAME',Path(frame.filename).name,frame.lineno)
+            raise SystemExit('STOP_NO_RETRY '+type(exc).__name__) from None
+    else:
+        raise SystemExit(2)

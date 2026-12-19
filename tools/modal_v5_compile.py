@@ -243,6 +243,12 @@ def compile_inside(end):
             guard.run(red, 'bash', '-n', f.name)
             env = guard.env | {'PATH': str(code) + os.pathsep + prep.ENV['PATH'],
                                'GOMAXPROCS': '32', 'GOMEMLIMIT': '32GiB'}
+            # Attachment and script validation consumed their own short window.
+            # Keep the checked alternate alive until the absolute compiler cutoff,
+            # including the exit check in _attach_verified_pack.
+            guard.remaining()
+            guard.deadline = end
+            print('V5_COMPILER_STARTED',flush=True)
             subprocess.run(['bash', f.name, str(k), str(CANDIDATE), str(kernel),
                             str(PRODUCT / 'proof'), '1001', '--jobs', '32',
                             '--diagnostic-userdebug', '--use-prepared-source'],
