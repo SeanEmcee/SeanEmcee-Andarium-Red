@@ -1,0 +1,31 @@
+name: Andarium V5 guest component build
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-guest.yml', 'scripts/build_guest_components.py', 'tools/andarium_execution.py', 'launcher_src/**', 'guest_clipboard/**']
+permissions:
+  contents: read
+concurrency:
+  group: andarium-v5-guest-components
+  cancel-in-progress: false
+jobs:
+  guest:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.run_attempt == 1 && github.event.forced == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Admit only the pinned public guest and compile both Android modules
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: timeout -k 5s 360s python3 -I -B tools/andarium_execution.py guest
