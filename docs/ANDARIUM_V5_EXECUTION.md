@@ -72,3 +72,32 @@ Next verify delivery to the isolated candidate and the full source manifest with
 ## Verification scope
 
 Seven new local methods passed on the built revision, including the exact financial boundary, controller and provider timeouts, observer counter failures, and guest batch readback. Focused historical credit, command protocol, snapshot binding, cleanup and orchestration checks passed, as did the eleven launcher lifecycle cases. The local environment lacked the Modal SDK and an original production workflow push event. There was no combined historical suite run. The separate hosted observation checked the SDK signature without creating a Sandbox. No estimate substitutes for timing on an allocated writer.
+
+## 5. V5 integration after bb885df
+
+[Protected project job 155616965640](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50434870714/job/155616965640) passed at 3ce3abb4684720304f0267e80ef6b651182dc817. The job used the original artifact 17286154350 with its exact archive, receipt, pack and index digests. No Android upstream fetch or Ninja rebuild was performed. The project started with its actual commit and trees derived from that pack, with all 2490 blobs absent. In a private mount and network namespace, a non-root process attached a read-only Git alternate. It checked the pin, tree, object set, total 1080927065 decoded bytes, clean checkout and Ninja binary. The local import count was zero. The original store remained unchanged, concurrent attachment was refused and the temporary alternate was removed on success and interrupted verification.
+
+The isolated producer and restored verification now require the external immutable source at /andarium-v5-input/objects/pack. The 400215705-byte pack alone exceeds the 224 MiB changed-layer limit. The project job used a disposable runner. It made no claim about an actual mount on the private machine, its filesystem layout, an existing alternate there or the remaining Android projects. A mismatched layout must fail before use. Preserve both verified files outside the writable checkpoint throughout preparation, restored verification and any compiler run.
+
+[IPA preparation 1d57532](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/commit/1d57532b5f496e239b20a3f989d9c12311acd07b) keeps the existing device, identity and Red Android proof checks. The archive writer requires the executable, four embedded frameworks and guest files. It streams the contents into a temporary ZIP, compares every member's mode, size and SHA-256 to the application and publishes by exclusive hard link on the same filesystem. This avoids a second expanded guest disk. The local check used the three real entries from the retained Ninja guest archive, verified their round trip, rejected altered contents and changed membership, and refused overwrite. The full application and device installation remain untested.
+
+## 6. Device compiler result
+
+[Device job 155618338833](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50435295580/job/155618338833) passed at 8a1f54bd9e533a5d6c871eacea1369069b936cac against Kernarium fbe12ee72d195f0241c4fc24090a98b259026604. The source checks passed, including 167 Python tests, the Java checks, 22 display checks and 12 memory checks. These counts refer to this gate only. Keep the historical test evidence separate.
+
+The earlier failures exposed a stale notification stub, an incorrect Swift product path, a missing LibZstd import and an older default SDK without the Core Motion authorization API. The successful job used the pinned zstd dependency f8745da6ff1ad1e7bab384bd1f9d742439278e99 and Xcode 27.2 build 27B52. It compiled both core Swift packages, 170 shared and live Swift sources and the Objective-C++ runtime loader. The compiler reported concurrency and SwiftUI warnings, including an actor-isolation warning in RedHostTransportRelay. Device behavior remains untested.
+
+The [saved build output](https://github.com/SeanEmcee/SeanEmcee-Andarium-Red/actions/runs/50435295580/artifacts/17288415931) was downloaded and checked independently. The ZIP passed integrity and duplicate-entry checks. Both object headers identified arm64 MH_OBJECT, iOS platform 2, deployment target 27.0 and SDK 27.2. The LibZstd device archive matched the compiler receipt and its XCFramework plist listed both device and simulator slices. The output is unlinked.
+
+| File | SHA-256 |
+| --- | --- |
+| andarium-v5-ios-objects-50435295580.zip | 86555a287632ed09b80f8165501ed12182b825476b395193cbc0598866329288 |
+| Andarium.o | 132ec846b53d79e83567be4c67e6e0fab96e4c35ba4e31cc0cb128d5ff1e347e |
+| RuntimeLoader.o | c362f54b99d77631446a9a818c0e032c03362a841e3450163f59445c4054e092 |
+| LibZstd device binary | e1d18065d5ddd2861081eca559790c1b823d2fa3e2d96ac1f90779c91b0e9260 |
+
+## 7. Next execution boundary
+
+Keep bb885dff786bf9585ec521222106d746312784f7 and the original recovery and Ninja outputs. No new provider claim, allocation, snapshot change or production write was made in this continuation. The financial contract remains Git blob e64d42f5c92bae0a3267ccb7f2cb055c13c2560d. The dashboard showed USD 0 billed and 142.7 GiB of retained storage when checked. The storage figure is a daily reading, insufficient to certify current headroom.
+
+Before a protected run, independently establish the immutable input mount and its total metered exposure, current capacity, a fresh single-use transaction and full costs including cleanup. Preserve the existing reservations. The old 1080-second projection only considered preparation. Do not extrapolate it to the full compiler. Verify all 1239 project pins on a disposable candidate before compiling. Retain the real target-files ZIP, Android disk and producer proof, then validate or rebuild the runtime frameworks, link the device app, package the IPA and test boot. No full Android image, linked app, IPA, installation or boot is claimed.
