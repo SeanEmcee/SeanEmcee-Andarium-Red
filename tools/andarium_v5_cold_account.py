@@ -83,8 +83,18 @@ def report():
             groups[group] += row.cost
         print('REPORT',period,*[f'{key}={value}' for key,value in groups.items()],flush=True)
     breakdown('HOUR',rows)
-    breakdown('CYCLE',ws.billing.report(start=first,end=now.replace(minute=0,second=0,microsecond=0),
-                                       resolution='h'))
+    reports = []
+    cursor = first
+    through = now.replace(minute=0,second=0,microsecond=0)
+    while cursor < through:
+        until = min(through,cursor+timedelta(days=1))
+        reports.extend(ws.billing.report(start=cursor,end=until,resolution='h'))
+        cursor = until
+    breakdown('CYCLE',reports)
+    for day in range(1,through.day+1):
+        subset = [row for row in reports if row.interval_start.day==day]
+        if any(row.object_id != app.app_id and not row.object_id.startswith('vo-') for row in subset):
+            breakdown('DAY_'+str(day),subset)
     used = read()
     require(not list(modal.Sandbox.list()),'concurrent activity')
     print('IDLE_ZERO_BILLED_ANCILLARY_COVERED','WORKSPACE_UPPER',used,flush=True)
