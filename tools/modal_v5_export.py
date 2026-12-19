@@ -18,7 +18,7 @@ VOLUME = Path('/andarium-volume')
 CAP = 1536 * 1024**2
 MEMBERS = ('release-manifest.json', 'guest/system.img', 'boot/kernel-command-line.txt',
            'guest/partition-layout.json')
-PREFIX = 'andarium-v5-1001-a4e1e2e'
+PREFIX = 'andarium-v5-1001-fb25861'
 CHUNK = 1024**2
 
 
@@ -187,6 +187,22 @@ if __name__ == '__main__':
                     events.append('REPO_FRAME '+m[1].replace('/','_')+' '+m[2])
                 elif m := re.match(r'(FileNotFoundError|PermissionError|OSError): \[Errno ([0-9]{1,3})\]',s):
                     events.append('REPO_OS_ERROR '+m[1]+' '+m[2])
+                elif m := re.match(r'(ValueError|RuntimeError|AssertionError): (.+)',s):
+                    # Match against source literals privately, never send raw error text.
+                    events.append('ERROR_CLASS '+m[1])
+                    if len(diagnostics)<16:
+                        diagnostics.append('REASON_SHA256 '+hashlib.sha256(m[2].encode()).hexdigest())
+                elif 'CalledProcessError:' in s or 'TimeoutExpired:' in s:
+                    for op in ('ls-files','fsck','lfs','checkout','status','manifest','preflight.sh',
+                               'apply-aosp-patches.sh','build-aosp.sh','integrate_andarium.py','sync'):
+                        if op in s:
+                            events.append('COMMAND_'+op.upper().replace('-','_').replace('.','_'))
+                            break
+                elif 'hook already exists' in s.lower():
+                    events.append('LFS_HOOK_EXISTS')
+                elif 'fatal:' in s or s.startswith(('ERROR:', 'error:', 'FAILED:')):
+                    if len(diagnostics)<12:
+                        diagnostics.append('TOOL_ERROR_SHA256 '+hashlib.sha256(s.encode()).hexdigest())
                 elif m := re.match(r'(\w+(?:Error|Exception)):', s):
                     events.append('ERROR_CLASS ' + m[1][:60])
                 elif m := re.search(r'\[\s*(\d+)/(\d+)\]', s):
