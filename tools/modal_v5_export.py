@@ -18,7 +18,7 @@ VOLUME = Path('/andarium-volume')
 CAP = 1536 * 1024**2
 MEMBERS = ('release-manifest.json', 'guest/system.img', 'boot/kernel-command-line.txt',
            'guest/partition-layout.json')
-PREFIX = 'andarium-v5-1001-b05d8af'
+PREFIX = 'andarium-v5-1001-1e393e6'
 CHUNK = 1024**2
 
 
