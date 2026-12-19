@@ -16,7 +16,7 @@ def report():
     t = datetime(2026,12,19,11,tzinfo=timezone.utc)
     end = t.replace(hour=12)
     stop = t.replace(hour=13)
-    require(end <= datetime.now(timezone.utc) < end.replace(hour=14)
+    require(stop <= datetime.now(timezone.utc) < end.replace(hour=14)
             and modal.__version__=='1.6.4' and os.environ['MODAL_ENVIRONMENT']=='main','scope')
     ws = modal.Workspace.from_context()
     ws.hydrate()
@@ -48,7 +48,7 @@ def report():
             until = min(finish,start+timedelta(days=7))
             # The SDK accepts whole-hour boundaries. Leave the current
             # interval open as in the V5 IPC observer.
-            args = {} if until > min(stop,datetime.now(timezone.utc).replace(minute=0,second=0,microsecond=0)) else {'until': until}
+            args = {} if until > stop else {'until': until}
             for row in app.sandboxes.stats(since=start, **args):
                 values = tuple(row.cost_by_resource.values())
                 require(values and all(type(x) is D and x.is_finite() and 0<=x<=30
@@ -63,17 +63,14 @@ def report():
     first = t.replace(day=1,hour=0)
     prior,a = costs('PRIOR',first,end)
     now = datetime.now(timezone.utc)
-    closed = now >= stop
-    interval = stop if closed else now
-    hour,b = costs('CLOSED_HOUR' if closed else 'OPEN_HOUR',end,interval)
-    current,c = costs('CYCLE',first,interval)
-    if closed:
-        later,exact = costs('LATER',stop,now)
-        require(exact and not later,'new activity')
-        rows = ws.billing.report(start=end,end=stop,resolution='h')
-        match = [r.cost for r in rows if r.object_id == sid]
-        require(all(type(v) is D and v.is_finite() and v >= 0 for v in match),'bad price')
-        print('BUILDER_COST',sum(match,D(0)) if match else 'UNAVAILABLE','ROWS',len(rows))
+    hour,b = costs('CLOSED_HOUR',end,stop)
+    current,c = costs('CYCLE',first,stop)
+    later,exact = costs('LATER',stop,now)
+    require(exact and not later,'new activity')
+    rows = ws.billing.report(start=end,end=stop,resolution='h')
+    match = [r.cost for r in rows if r.object_id == sid]
+    require(all(type(v) is D and v.is_finite() and v >= 0 for v in match),'bad price')
+    print('BUILDER_COST',sum(match,D(0)) if match else 'UNAVAILABLE','ROWS',len(rows))
     used = read()
     require(not list(modal.Sandbox.list()),'concurrent activity')
     print('IDLE_ZERO_BILLED_ANCILLARY_COVERED','WORKSPACE_UPPER',used,flush=True)
@@ -83,14 +80,22 @@ def report():
     before=D('10.19581066')
     increase=hour-D('0.21941894')
     require(prior+hour==current and current-before==increase and increase>0,'hour or cycle changed')
-    exposure=max(increase,initial-before,used-before)
+    exposure=max(increase,initial-before,used-before,sum(match,D(0)))
+    require(increase==D('1.10724462') and current==D('11.30305528'),
+            'open-hour app reading changed')
+    settled=(b and c and abs(used-current)<D('.01') and used==initial and
+             (not match or abs(sum(match,D(0))-increase)<D('.01')))
+    if not settled:
+        exposure=max(exposure,D('11.63')-before)
     require(0 < exposure <= D('10.71594500'),'uncovered exposure')
     debit=exposure.quantize(D('.01'),rounding=ROUND_CEILING)
     print('APP_DELTA',increase,'WORKSPACE_DELTA',used-before,'UPPER_DEBIT',debit,
           'NOMINAL_BEFORE_HOLDS',D('12.82')-debit,flush=True)
     print('OBSERVATION_ONLY_NO_RESERVE_RELEASE',flush=True)
-    if not (closed and b and c and abs(used-current)<D('.01') and used==initial):
+    if not settled:
         print('KEEP_HOLD_METERS_OR_PERIOD_UNSETTLED',flush=True)
+    else:
+        print('CLOSED_APP_AND_WORKSPACE_MATCH_WITHIN_CENT',flush=True)
 
 
 if __name__=='__main__':
