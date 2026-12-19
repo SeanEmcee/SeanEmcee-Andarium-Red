@@ -114,7 +114,8 @@ def main(modal):
     import re
     from andarium_v5_cold import HISTORY
     writer=sb.object_id
-    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer not in HISTORY)
+    require(re.fullmatch(r'sb-[A-Za-z0-9]+',writer) and writer not in HISTORY
+            and writer=='sb-01MA74ACZDVPCSGHXYWA3TKNWJ')
     print('CORRECTED_WRITER',writer,flush=True)
     if sb.poll() is not None:
         print('WRITER_ENDED')
