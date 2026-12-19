@@ -24,7 +24,7 @@ red, k = (Path(p).resolve(strict=True) for p in sys.argv[2:])
 script = c.derive(red, k, c.Guard(60, 1)).encode()
 subprocess.run(['bash', '-n'], input=script, check=True, timeout=10)
 seal = hashlib.sha256(script).hexdigest()
-if seal != '0a3d50d82d1cb3b10747e9ed2299b688b42bb132ed59ed190bc219cd8173ed9e':
+if seal != '67984eabb73d646fa9231457fa20cd65f2184277215fc7951b854b4c79f83957':
     raise ValueError('derivative changed')
 print('VERIFIED_PREPARED_COMPILER_SCRIPT', seal)
 """

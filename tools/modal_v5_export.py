@@ -156,6 +156,37 @@ def main(seconds):
     export(target, proof, end, check)
 
 
+def compiler_event(s):
+    """Fixed labels and bounded numeric measurements only, never compiler text."""
+    if s == 'FAILED: out/andarium-red-userdebug/soong/build.lineage_andarium.ninja':
+        return 'V5_SOONG_GRAPH_FAILED'
+    if re.fullmatch(r'V5_COMPILER_RESOURCES CHILD_MAXRSS_KIB [0-9]{1,12} VM_OOM_KILLS (?:UNKNOWN|[0-9]{1,10})', s):
+        return s
+    if s == 'ANDARIUM_SOONG_RUNTIME_LIMIT_ACTIVE: GoLimit=32GiB GOGC=20 GOMAXPROCS=21':
+        return 'V5_SOONG_RUNTIME_ACTIVE'
+    if m := re.fullmatch(r'ANDARIUM_SOONG_GO_STATS heapAllocMiB=([0-9]{1,7}) heapSysMiB=[0-9]{1,7} '
+                         r'sysMiB=([0-9]{1,7}) totalAllocMiB=[0-9]{1,13} numGC=([0-9]{1,10}) '
+                         r'goroutines=[0-9]{1,10}', s):
+        return 'V5_SOONG_ALLOC_MIB %s SYS_MIB %s COLLECTIONS %s' % m.groups()
+    if s == 'Killed' or 'signal: killed' in s or 'Killed process ' in s:
+        return 'V5_COMPILER_KILLED'
+    if 'out of memory' in s.lower() or 'cannot allocate memory' in s.lower():
+        return 'V5_COMPILER_MEMORY_ERROR'
+    if 'too many open files' in s.lower():
+        return 'V5_COMPILER_FILE_LIMIT'
+    if 'no space left on device' in s.lower():
+        return 'V5_COMPILER_DISK_FULL'
+    if 'permission denied' in s.lower() or 'operation not permitted' in s.lower():
+        return 'V5_COMPILER_PERMISSION'
+    if s.startswith(('panic:', 'fatal error:')):
+        return 'V5_COMPILER_RUNTIME_ERROR'
+    if 'depends on undefined module' in s or 'missing dependencies' in s:
+        return 'V5_COMPILER_MISSING_DEPENDENCY'
+    if s.startswith('error: ') and 'Android.bp:' in s:
+        return 'V5_COMPILER_BLUEPRINT_ERROR'
+    return None
+
+
 if __name__ == '__main__':
     # Keep private build output on temporary root only. Return phase markers and
     # source line numbers, never arbitrary filenames, contents or environment.
@@ -170,9 +201,14 @@ if __name__ == '__main__':
                                     stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
         events = []
         diagnostics = []
+        compiling = False
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
+                if s == 'V5_COMPILER_STARTED':
+                    compiling = True
+                if compiling and (event := compiler_event(s)):
+                    events.append(event)
                 if re.fullmatch(r'V5_NETWORK (?:PROBE|CHILD|INSIDE) (?:PASS|INVENTORY|NO_LOOPBACK|ROUTE|FALLBACK|EXTRA) [0-9]{1,5}',s):
                     if len(diagnostics)<16:
                         diagnostics.append(s)
@@ -244,7 +280,7 @@ if __name__ == '__main__':
                 elif 'CalledProcessError:' in s or 'TimeoutExpired:' in s:
                     for op in ('ls-files','fsck','lfs','checkout','status','manifest','preflight.sh',
                                'apply-aosp-patches.sh','build-aosp.sh','integrate_andarium.py','sync'):
-                        if op in s:
+                        if op in s and (op != 'status' or "'status'" in s):
                             events.append('COMMAND_'+op.upper().replace('-','_').replace('.','_'))
                             break
                 elif 'hook already exists' in s.lower():
@@ -254,7 +290,7 @@ if __name__ == '__main__':
                         diagnostics.append('TOOL_ERROR_SHA256 '+hashlib.sha256(s.encode()).hexdigest())
                 elif m := re.match(r'(\w+(?:Error|Exception)):', s):
                     events.append('ERROR_CLASS ' + m[1][:60])
-                elif m := re.search(r'\[\s*(\d+)/(\d+)\]', s):
+                elif m := re.search(r'\[\s*(?:[0-9]{1,3}%\s+)?(\d{1,9})/\s*(\d{1,9})\]', s):
                     if events and events[-1].startswith('NINJA '):
                         events.pop()
                     events.append('NINJA ' + ' '.join(m.groups()))

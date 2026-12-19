@@ -155,6 +155,62 @@ def pinned(path, digest):
     return raw.decode("utf-8")
 
 
+SOONG_REV = 'a528a88bd553d2a449ad9338a3e944b89a164971'
+SOONG_MAIN = 'fa57972b284800393e78b9b452604c28576350e63ce0d8f3dd1fd93b66fb9faf'
+SOONG_DRIVER = '41361ba5badbe96adfb4f575b5b524bb1988dcacc8d40bbd43b51efd437fb9c1'
+SOONG_POLICY = '3873978ec197ad8ace72888d61c5634dc879a891cf70ce964edfd944a44f1f21'
+
+
+def host_policy(red):
+    """Blueprint clears the environment before executing soong_build.
+
+    Reuse the pinned producer's host-only adapter, changing only its Go
+    settings for this VM. Keep its source checks even under python -O.
+    """
+    pinned(red / 'scripts/create_verified_soong_build_driver.py', SOONG_DRIVER)
+    source = pinned(red / 'scripts/patch_soong_host_runtime.py', SOONG_POLICY)
+    for old, new in (
+            ('def main():', 'def main():\n    if not __debug__: raise RuntimeError("requires assertions")'),
+            ('    clean_text = original.decode',
+             '    assert git(repo, "rev-parse", "HEAD").stdout.strip() == ' + repr(SOONG_REV.encode()) +
+             '\n    assert hashlib.sha256(original).hexdigest() == ' + repr(SOONG_MAIN) +
+             '\n    assert file.resolve(strict=True) == file and file.stat().st_nlink == 1' +
+             '\n    clean_text = original.decode'),
+            ('debug.SetMemoryLimit(6 *', 'debug.SetMemoryLimit(32 *'),
+            ('runtime.GOMAXPROCS(1)', 'runtime.GOMAXPROCS(21)'),
+            ('GoLimit=6GiB GOGC=20 GOMAXPROCS=1', 'GoLimit=32GiB GOGC=20 GOMAXPROCS=21'),
+            ('Go 6GiB, GC 20%, GOMAXPROCS=1', 'Go 32GiB, GC 20%, GOMAXPROCS=21')):
+        once(source, old)
+        source = source.replace(old, new)
+    compile(source, '<host-policy>', 'exec')
+    return source
+
+
+def oom_kills():
+    # VM-wide evidence only. A positive delta cannot identify a specific victim.
+    try:
+        with open('/proc/vmstat') as stream:
+            for line in stream:
+                if line.startswith('oom_kill '):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+@contextmanager
+def compiler_metrics():
+    import resource
+    before = oom_kills()
+    try:
+        yield
+    finally:
+        after = oom_kills()
+        delta = after - before if None not in (before, after) and after >= before else 'UNKNOWN'
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        print('V5_COMPILER_RESOURCES CHILD_MAXRSS_KIB', peak, 'VM_OOM_KILLS', delta, flush=True)
+
+
 def derive(red, kernarium, guard):
     # The restored verifier authenticates the original commit, tree, tracked
     # state and blob, then enforces prepared, diagnostic, build 1001 only.
@@ -170,16 +226,13 @@ def derive(red, kernarium, guard):
     stop = once(checked, 'python3 -B android/lineage-24/tools/verify-aosp-patches.py')
     require(start < stop, "verifier ordering")
     checked = checked[:start] + '\nfi\ncd "$kernarium"\n' + checked[stop:]
-    # Use pristine build-aosp.sh directly. The small-runner host derivative
-    # sets GOMAXPROCS(1) and a 6 GiB Go target, even on a large machine.
+    # Keep the original verified driver, including its exit trap and its
+    # exact restore before the final vendor source checks.
     tail = original[once(original, '\nvariant=user\n'):]
-    start = once(tail, '# The original vendor producer runs additional')
-    call = once(tail, '\n"$derived" ')
-    done = once(tail, '\nrm -f -- "$derived"')
-    after = once(tail, '# The reviewed Soong producer emits')
-    require(start < call < done < after, "producer ordering")
-    tail = (tail[:start] + '"$kernarium/' + VENDOR.as_posix() + '"' +
-            tail[call + len('\n"$derived"'):done] + '\n\n' + tail[after:])
+    setting = 'export ANDARIUM_RED_MEMORY_PATCH_SCRIPT="$repo_source/scripts/patch_soong_host_runtime.py"'
+    once(tail, setting)
+    tail = tail.replace(setting, 'export ANDARIUM_RED_MEMORY_PATCH_SCRIPT="${ANDARIUM_V5_POLICY:?}"')
+    host_policy(red)
     # Under pipefail, grep -q can close a long listing before unzip exits.
     # Read through EOF, preserving failures from either process.
     old = "grep -Eq '^SYSTEM/(system/)?(xbin|bin)/su$'"
@@ -726,23 +779,29 @@ def compile_inside(end):
     code = check_repo_control(guard, CANDIDATE).parent
     script = derive(red, k, guard)
     with build_tools_input(guard, CANDIDATE, prep.PACK_INPUT / 'objects'):
-        with tempfile.NamedTemporaryFile(mode='w', dir=red / 'scripts', suffix='.sh') as f:
+        with (tempfile.NamedTemporaryFile(mode='w', dir=red / 'scripts', suffix='.sh') as f,
+              tempfile.NamedTemporaryFile(mode='w', dir=red / 'scripts', suffix='.py') as policy):
+            policy.write(host_policy(red))
+            policy.flush()
             f.write(script)
             f.flush()
             guard.run(red, 'bash', '-n', f.name)
             env = guard.env | {'PATH': str(code) + os.pathsep + prep.ENV['PATH'],
-                               'GOMAXPROCS': '21', 'GOMEMLIMIT': '32GiB'}
+                               'GOMAXPROCS': '21', 'GOMEMLIMIT': '32GiB',
+                               'ANDARIUM_V5_POLICY': policy.name}
             # Attachment and script validation consumed their own short window.
             # Keep the checked alternate alive until the absolute compiler cutoff,
             # including the exit check in _attach_verified_pack.
             guard.remaining()
             guard.deadline = end
             print('V5_COMPILER_STARTED',flush=True)
-            subprocess.run(['bash', f.name, str(k), str(CANDIDATE), str(kernel),
-                            str(PRODUCT / 'proof'), '1001', '--jobs', '21',
-                            '--diagnostic-userdebug', '--use-prepared-source'],
-                           cwd=red, env=env, stdin=subprocess.DEVNULL,
-                           check=True, timeout=remaining(end))
+            with compiler_metrics():
+                subprocess.run(['bash', f.name, str(k), str(CANDIDATE), str(kernel),
+                                str(PRODUCT / 'proof'), '1001', '--jobs', '21',
+                                '--diagnostic-userdebug', '--use-prepared-source'],
+                               cwd=red, env=env, stdin=subprocess.DEVNULL,
+                               check=True, timeout=remaining(end))
+            pinned(CANDIDATE / 'build/soong/cmd/soong_build/main.go', SOONG_MAIN)
     pinned(red / REL, ORIGINAL_SHA)
     pinned(k / VENDOR, VENDOR_SHA)
     remaining(end)
