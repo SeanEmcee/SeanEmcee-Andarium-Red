@@ -27,11 +27,11 @@ from modal_offline_repo import V5_FILES
 from modal_v5_export import CAP, PREFIX
 from modal_changed_layer import remaining
 
-PARENT = '540fdd2d97ee3a8e3714ff11b48687a195960a50'
+PARENT = '9a2175dce741a8667c055066c1e91861ef54add4'
 VID = 'vo-qMUpcfTdKql3qArt9rksTX'
-UNTIL = datetime(2026, 12, 19, 4, 25, tzinfo=timezone.utc)
-# This is the residual authorization. Hold another two cents against
-# rounding of the displayed 1.31/3.82 usage delta, independent of rate error.
+UNTIL = datetime(2026, 12, 19, 4, 32, tzinfo=timezone.utc)
+# This is the residual authorization. Keep 10 cents for the difference
+# between workspace and app meters plus 2 cents for rounding, apart from rate error.
 LIMIT = D('19.49')
 PRIOR_RUN = 'sb-01MA65TYJYSVX0NG2T1CHHK9K8'
 HISTORY = PREVIOUS + (PRIOR_RUN,)
@@ -42,7 +42,7 @@ MIB = 1024**2
 
 def fresh():
     now = datetime.now(timezone.utc)
-    require(datetime(2026, 12, 19, 4, 10, tzinfo=timezone.utc) <= now < UNTIL, 'window')
+    require(datetime(2026, 12, 19, 4, 15, tzinfo=timezone.utc) <= now < UNTIL, 'window')
 
 
 def scope():
@@ -83,16 +83,18 @@ def limits(obs, rates):
     require(cpu == D('0.00003942') and mem == D('0.00000667'), 'rate change')
     rate = 32*cpu + 64*mem
     gross, used, error = [billing.number(obs[k]) for k in ('gross','compute_upper','uncertainty')]
-    require(gross >= D('3.01932453') and abs(used-D('3.82')) < D('0.01') and
+    deployed = billing.number(obs['resources']['Deployed Apps'])
+    require(gross >= D('3.01932453') and
+            any(max(abs(used-ref),abs(deployed-ref)) < D('.01') for ref in (D('3.89'),D('3.82'))) and
             abs(used + billing.number(obs['adjustments']['Credits'])) <= D('0.02'), 'credit mismatch')
     # Keep the old gross check even though free Volume usage is fully offset.
     # Allow for two more daily accruals and 390 seconds of pending compute.
     daily = max(D('0.09'), rates['volume_storage_gib_month_cost'])*150 / 28
-    available = min(LIMIT-D('.02'), D(30)-gross-2*daily, D('26.18'), D(30)-used)-error
+    available = min(LIMIT-D('.12'), D(30)-gross-2*daily, D('26.06'), D(30)-used)-error
     seconds = min(12600, int(available / rate)-390)
     reserve = (seconds + 390)*rate + error
-    require(9000 <= seconds <= 12600 and reserve + D('2.53') <= D(22) and reserve <= LIMIT and gross+2*daily+reserve <= 30
-            and used+reserve <= 30 and reserve <= D('26.18'), 'uncovered exposure')
+    require(9000 <= seconds <= 12600 and reserve + D('2.63') <= D(22) and reserve <= LIMIT and gross+2*daily+reserve <= 30
+            and used+reserve <= 30 and reserve <= D('26.06'), 'uncovered exposure')
     return seconds, rate, reserve
 
 
@@ -117,13 +119,18 @@ def admit(modal):
     for ident in HISTORY:
         old = modal.Sandbox.from_id(ident)
         require(old.object_id == ident and type(old.poll()) is int, 'job unresolved')
-    cost = past_cost(app,datetime(2026,12,1,tzinfo=timezone.utc),
-                     datetime.now(timezone.utc).replace(minute=0,second=0,microsecond=0))
-    require(abs(past_cost(app,datetime(2026,12,19,3,tzinfo=timezone.utc),
-                          datetime(2026,12,19,4,tzinfo=timezone.utc))-D('2.51')) < D('.01'),
-            'unreconciled previous window')
-    require(cost > 0 and abs(cost - billing.number(initial['resources']['Deployed Apps'])) < D('.01'),
-            'unmatched cost')
+    start = datetime(2026,12,1,tzinfo=timezone.utc)
+    t = datetime(2026,12,19,3,tzinfo=timezone.utc)
+    prior = past_cost(app,start,t)
+    previous = past_cost(app,t,t.replace(hour=4))
+    cost = past_cost(app,start,datetime.now(timezone.utc).replace(minute=0,second=0,microsecond=0))
+    deployed = billing.number(initial['resources']['Deployed Apps'])
+    require(abs(prior-D('1.31')) < D('.01') and abs(previous-D('2.51')) < D('.01')
+            and abs(prior+previous-D('3.82')) < D('.01') and abs(cost-D('3.82')) < D('.01')
+            and abs(cost-prior-previous) < D('.01'), 'unreconciled windows')
+    require((abs(deployed-D('3.89')) < D('.01') and 0 <= deployed-cost <= D('.10')) or
+            (abs(deployed-D('3.82')) < D('.01') and abs(deployed-cost) < D('.01')),
+            'unmatched workspace versus app readings')
     v = input_volume(modal)
     root, image = modal.Image.from_id(ROOT_IMAGE), modal.Image.from_id(SNAPSHOT)
     require(root.object_id == ROOT_IMAGE and image.object_id == SNAPSHOT, 'image')
@@ -203,7 +210,7 @@ def execute(modal, tmp):
         gross = billing.number(current['gross'])
         delta = compute-baseline
         pending = max(0,seconds-elapsed)*rate + 390*rate + D('.02')
-        require(0 <= delta <= reserve and delta+pending+D('.02') <= LIMIT and
+        require(0 <= delta <= reserve and delta+pending+D('.12') <= LIMIT and
                 gross >= billing.number(initial['gross']) and gross+pending <= 30 and
                 compute+pending <= 30 and billing.rate_snapshot(w.billing.rates()) == rates,
                 'monitor refused')
