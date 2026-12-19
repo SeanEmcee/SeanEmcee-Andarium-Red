@@ -764,6 +764,89 @@ def _project_batches(guard,items,operation):
             yield result
 
 
+# The recovered pack is an independent, immutable build input. It cannot
+# fit in the compact changed layer, even when none of its blobs are loose.
+V5_PATH = 'prebuilts/build-tools'
+V5_REV = '9b6c8c6a2f582a9d7817fd8275c8014959c60cc4'
+V5_TREE = 'ea52996a4beaea187e897b10ce36bcb913b92e02'
+V5_PACK = 'pack-9ca76c8fd271299407a184fc5c6dfbc2a8cd6a2c'
+V5_FILES = {
+    V5_PACK+'.idx': (75552, '4ba42320d92e248318b3660a35a0430f71a08b7e5343109c233dc08b1c0a815e'),
+    V5_PACK+'.pack': (400215705, '4215334222199a44bb43d376c3ec060464aded4dac8fec498be68fbe0626dbf0'),
+}
+V5_INVENTORY = 'ec4bd373f8478dca24f4c2d6eeacfdb74c535d3662b5cab97897c021f642983e'
+
+
+def verify_pack_input(guard, objects):
+    real_directory(objects)
+    pack = real_directory(objects/'pack')
+    if set(objects.iterdir()) != {pack} or {p.name for p in pack.iterdir()} != set(V5_FILES):
+        raise ValueError('unexpected additional objects, configuration or alternate')
+    for name, (size, digest) in V5_FILES.items():
+        p = pack/name
+        if p.is_symlink() or not p.is_file() or p.stat().st_size != size:
+            raise ValueError('unexpected pack input')
+        h = hashlib.sha256()
+        with p.open('rb') as stream:
+            while chunk := stream.read(1024**2):
+                guard.remaining()
+                h.update(chunk)
+        if h.hexdigest() != digest:
+            raise ValueError('pack or index changed')
+
+
+def _attach_verified_pack(guard, aosp, objects):
+    # Only inside a private candidate. No remote changes or worktree resets.
+    real_directory(aosp)
+    control = real_directory(aosp/'.repo')
+    project = real_directory(aosp/V5_PATH)
+    gitdir = real_directory(control/'projects'/(V5_PATH+'.git'))
+    if (objects.is_relative_to(aosp) or aosp.is_relative_to(objects)
+            or any(x in str(objects) for x in ('\n', '\r', ':'))):
+        raise ValueError('alternate overlaps the worktree or has an unsafe name')
+    lines = guard.git(project, 'rev-parse', '--path-format=absolute', '--show-toplevel',
+                      '--absolute-git-dir', '--git-common-dir', 'HEAD', 'HEAD^{tree}').decode().splitlines()
+    if lines != [str(project), str(gitdir), str(gitdir), V5_REV, V5_TREE]:
+        raise ValueError('unexpected build-tools checkout')
+    own = (gitdir/'objects').resolve(strict=True)
+    shared = control/'project-objects/platform/prebuilts/build-tools.git/objects'
+    if own not in (gitdir/'objects', shared) or not own.is_relative_to(control):
+        raise ValueError('redirected project object store')
+    real_directory(own)
+    info = real_directory(own/'info')
+    link = info/'alternates'
+    if link.exists() or link.is_symlink() or (info/'http-alternates').is_symlink() or (info/'http-alternates').exists():
+        raise ValueError('refusing to change a preexisting alternate')
+    verify_pack_input(guard, objects)
+    data = os.fsencode(objects)+b'\n'
+    out = link.open('xb')
+    identity = os.fstat(out.fileno())
+    complete = False
+    try:
+        with out:
+            out.write(data)
+        complete = True
+        found, missing = required_blobs(guard, aosp, V5_PATH, V5_REV)
+        seal = hashlib.sha256(('\n'.join(sorted(found))+'\n').encode()).hexdigest()
+        if missing or len(found)!=2490 or sum(found.values())!=1080927065 or seal!=V5_INVENTORY:
+            raise ValueError('incomplete or changed project inventory')
+        print('V5_PROJECT_INPUT_PASS objects=2490 missing=0 loose_import_bytes=0',flush=True)
+        yield
+    finally:
+        if not os.path.samestat(identity, link.lstat()) or (complete and link.read_bytes()!=data):
+            raise ValueError('alternate was replaced, reject entire candidate')
+        link.unlink()
+    guard.remaining()
+
+
+def build_tools_input(guard, aosp, objects):
+    from contextlib import contextmanager
+    real_directory(objects)
+    if not os.statvfs(objects).f_flag & os.ST_RDONLY:
+        raise ValueError('immutable build-tools input mount required')
+    return contextmanager(_attach_verified_pack)(guard, aosp, objects)
+
+
 def verify_pinned_inventory(guard,aosp,expected,*,payload_root,source_layout,max_git_bytes):
     """Read every pinned tree; only missing-object delivery remains serial."""
     from contextlib import closing

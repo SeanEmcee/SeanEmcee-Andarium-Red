@@ -1,0 +1,61 @@
+name: Andarium V5 protected Android project integration
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-project.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-v5-verified-project
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == 'ef2ae07a83be0673ff38d26c61f4c28f02e66342' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check source and immutable donor regression on a disposable mount
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(git rev-parse HEAD^)" = ef2ae07a83be0673ff38d26c61f4c28f02e66342
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          sudo unshare --net --mount --propagation private -- python3 -B -c 'import sys; sys.path.insert(0,"tools"); import test_modal_preparation_deadlines as t; t.donor_tests()'
+          python3 -B tools/test_andarium_v5_stage.py
+      - name: Use the retained artifact from the original recovery job
+        env:
+          READ_ARTIFACT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 90 --max-filesize 400642279 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/recorded.zip" "https://api.github.com/repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/artifacts/17286154350/zip"
+          echo "8d0deca8185a4acfcd7df930f891f64e3d0a1b7162f199f4932c2a2d9a4336e3  $RUNNER_TEMP/recorded.zip" | sha256sum -c -
+      - name: Attach the sealed pack read-only and check real project visibility, clean checkout and rollback
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/project" "$RUNNER_TEMP/view"
+          sudo unshare --net --mount --propagation private -- timeout -k 5s 255s bash -eu -o pipefail -c '
+            invoke() {
+              setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin HOME=/nonexistent python3 -I -S -B -u tools/andarium_v5_candidate.py "$3" "$4/recorded.zip" "$4/$5" "$4/project"
+            }
+            invoke "$1" "$2" stage "$3" input
+            mount --bind "$3/input" "$3/view"
+            trap "umount \"$3/view\"" EXIT
+            mount -o remount,bind,ro,nodev,nosuid,noexec "$3/view"
+            invoke "$1" "$2" check "$3" view
+          ' verify "$(id -u)" "$(id -g)" "$RUNNER_TEMP"

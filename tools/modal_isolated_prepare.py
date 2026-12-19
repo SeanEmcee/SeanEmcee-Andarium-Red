@@ -36,6 +36,7 @@ COMPANIONS=Path('/work/companions')
 DEPS=Path('/inputs')
 DONOR=Path('/donor')
 TOOLS=Path('/andarium-tools')
+PACK_INPUT=Path('/andarium-v5-input')
 RECEIPT='prepared-inputs.json'
 FORMAT='-f=${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n'
 ENV={'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
@@ -87,6 +88,9 @@ def child_setup(hostroot,candidate,companions,deps,donor,tools,seconds,lfs,git,*
     for src,target,ro in ((candidate,CANDIDATE,False),(companions,COMPANIONS,False),
                           (deps,DEPS,True),(donor,DONOR,True),(tools,TOOLS,True)):
         exact_mount(src,hostroot/target.relative_to('/'),end,readonly=ro)
+    # Bind the external sealed input only for this private producer namespace.
+    verify_immutable_inputs(PACK_INPUT)
+    exact_mount(PACK_INPUT,hostroot/PACK_INPUT.relative_to('/'),end,readonly=True)
     proc=real_directory(hostroot/'proc')
     subprocess.run(['mount','-t','proc','-o','nosuid,nodev,noexec','proc',str(proc)],
                    check=True,timeout=remaining(end))
@@ -159,10 +163,12 @@ def inside(seconds,lfs,git,*,verify=False):
         actual=guard.run(Path('/'),'dpkg-query','-W','-f=${Version}\t${Architecture}\t${db:Status-Abbrev}',package).decode()
         if actual!=values['Version']+'\t'+values['Architecture']+'\tii ':
             raise ValueError('actual installed host package differs: '+package)
+    from modal_offline_repo import build_tools_input
     if not verify:
         install_kernel(DEPS/'kernel.tar.gz',kernel,kernarium,int(guard.remaining()))
-        execute(red,kernarium,CANDIDATE,kernel,proof,DEPS/'auxiliary.tar',AUX_SEAL,AUX_BYTES,
-                int(guard.remaining()),lfs,DONOR,'retained-worktree',git)
+        with build_tools_input(guard,CANDIDATE,PACK_INPUT/'objects'):
+            execute(red,kernarium,CANDIDATE,kernel,proof,DEPS/'auxiliary.tar',AUX_SEAL,AUX_BYTES,
+                    int(guard.remaining()),lfs,DONOR,'retained-worktree',git)
     check_prepared(CANDIDATE.parent,phase='source-prepared')
     state=guard.run(Path('/'),'dpkg-query','-W',FORMAT)
     host=hashlib.sha256(b'\n'.join(sorted(state.splitlines()))+b'\n').hexdigest()
@@ -172,7 +178,8 @@ def inside(seconds,lfs,git,*,verify=False):
         if json.loads(read_bounded_file(COMPANIONS/RECEIPT,4096))!=expected:
             raise ValueError('restored actual host package receipt mismatch')
         from modal_offline_producer import verify_restored_source
-        verify_restored_source(red,kernarium,CANDIDATE,kernel,proof,int(guard.remaining()),lfs)
+        with build_tools_input(guard,CANDIDATE,PACK_INPUT/'objects'):
+            verify_restored_source(red,kernarium,CANDIDATE,kernel,proof,int(guard.remaining()),lfs)
         print('ISOLATED_RESTORED_ORIGINAL_PRODUCER_PASS host='+host,flush=True)
         return
     with (COMPANIONS/RECEIPT).open('xb') as f:
