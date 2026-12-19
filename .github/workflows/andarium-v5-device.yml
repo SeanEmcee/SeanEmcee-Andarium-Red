@@ -17,7 +17,7 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
-      github.event.before == '3f18690c9d5e27f2a84930c4770018682ee93688' &&
+      github.event.before == '5a8a47c2fd1de8a34dcfb0c5c054f6e861790d30' &&
       github.run_attempt == 1 && github.event.forced == false
     runs-on: xcode-27
     timeout-minutes: 20
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 8
       - name: Check public standard Apple runner and exact parent
         env:
           HOST_TYPE: ${{ runner.environment }}
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test "$HOST_TYPE" = github-hosted
           test "$RUNNER_ARCH" = ARM64
-          test "$(git rev-parse HEAD^)" = 3f18690c9d5e27f2a84930c4770018682ee93688
+          test "$(git rev-parse HEAD^)" = 5a8a47c2fd1de8a34dcfb0c5c054f6e861790d30
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
           xcodebuild -version
