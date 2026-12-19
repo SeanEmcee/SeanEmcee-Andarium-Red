@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from modal_compact_credit_budget import number, observation, validate_observation
 
+# Observation 3
 NAME = 'andarium-v5-18121ed-1001'
 MARKERS = ('V5_NETWORK PROBE FALLBACK','V5_TUNNELS_INIT_ONLY','V5_NETWORK PROBE PASS','V5_NETWORK CHILD PASS','V5_NETWORK INSIDE PASS',
            'V5_COMMIT_READ','V5_LFS_INPUT','LOCAL_SEALED_LFS_DELIVERED_BYTES','V5_INHERITED_LOCKS_ISOLATED','V5_GIT_MARKER','V5_DETACHED_HEADS_VERIFIED','V5_DETACHED_HEADS_PRESERVED',
