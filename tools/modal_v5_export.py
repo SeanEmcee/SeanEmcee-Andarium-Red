@@ -136,18 +136,26 @@ if __name__ == '__main__':
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
-                if re.fullmatch(r'V5_DIRTY [0-9a-f]{64}(?: [0-9]{1,7}){5}|V5_PROJECT_CHECKOUT_VERIFIED 7201 1220807570 MISSING [0-9]{1,4}|V5_PROJECT_CHECKOUT_PRESENT',s):
+                if re.fullmatch(r'V5_REPO_SYNC_EXIT -?[0-9]{1,3}',s):
+                    if len(diagnostics) >= 16:
+                        continue
+                    diagnostics.append(s.replace(' -',' SIGNAL ') if ' -' in s else s)
+                elif re.fullmatch(r'V5_DIRTY [0-9a-f]{64}(?: [0-9]{1,7}){5}|V5_PROJECT_CHECKOUT_VERIFIED 7201 1220807570 MISSING [0-9]{1,4}|V5_PROJECT_CHECKOUT_PRESENT',s):
                     if len(diagnostics) < 16:
                         diagnostics.append(s)
                 elif re.fullmatch(r'V5_RECEIPT [a-f0-9]{64}|PROOF_BYTES \d+ TARGET_BYTES \d+', s):
                     events.append(s)
-                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
+                elif re.match(r'^(READONLY_SOURCE|GUEST_|V5_PROJECT|V5_COMPILER|V5_REPO_|ACTUAL_|QUALIFIED_|ORIGINAL_|ISOLATED_|OFFLINE_|BOUNDED_|ANDARIUM_|COMPILED_RED_)', s):
                     events.append(re.match('[A-Z_0-9]+', s)[0][:90])
                 elif m := re.match(r'File ".*/(modal_[a-z0-9_]+\.py)", line (\d+)', s):
                     events.append('FRAME ' + ' '.join(m.groups()))
                 elif m := re.fullmatch(r'ValueError: dirty source project: ([A-Za-z0-9_./+-]{1,256})',s):
                     # Map a failure to the pinned manifest without exporting paths.
                     events.append('DIRTY_PROJECT_SHA256 ' + hashlib.sha256(m[1].encode()).hexdigest())
+                elif m := re.match(r'File ".*?/\.repo/repo/(subcmds/sync|project|main|command)\.py", line ([0-9]{1,5})',s):
+                    events.append('REPO_FRAME '+m[1].replace('/','_')+' '+m[2])
+                elif m := re.match(r'(FileNotFoundError|PermissionError|OSError): \[Errno ([0-9]{1,3})\]',s):
+                    events.append('REPO_OS_ERROR '+m[1]+' '+m[2])
                 elif m := re.match(r'(\w+(?:Error|Exception)):', s):
                     events.append('ERROR_CLASS ' + m[1][:60])
                 elif m := re.search(r'\[\s*(\d+)/(\d+)\]', s):

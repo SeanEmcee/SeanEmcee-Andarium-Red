@@ -191,6 +191,32 @@ def stage_worktree(guard, root, work):
     return True
 
 
+def check_worktrees(guard, paths, inspect):
+    """Keep up to 16 read-only checks busy, drain every reader before sync."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+    from itertools import islice
+    entries = iter(paths)
+    completed = 0
+    guard.remaining()
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        pending = {}
+        while True:
+            for path in islice(entries, 16-len(pending)):
+                guard.remaining()
+                pending[pool.submit(inspect, path)] = path
+            if not pending:
+                break
+            done, _ = wait(pending, timeout=guard.remaining(), return_when=FIRST_COMPLETED)
+            guard.remaining()
+            if not done:
+                raise TimeoutError('worktree deadline')
+            for item in done:
+                require(item.result()==pending.pop(item), 'unexpected status result')
+                completed += 1
+    guard.remaining()
+    require(completed==len(paths), 'incomplete status review')
+
+
 def mount_sync_shm(hostroot, end):
     """Private POSIX semaphore storage for Repo sync, only before chroot."""
     require(os.getpid()==1 and os.geteuid()==0, 'private preparation namespace required')

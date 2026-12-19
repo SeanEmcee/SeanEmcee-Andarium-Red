@@ -46,7 +46,7 @@ def stage(sb, files, scratch, end, text_exec):
 
 # A different, pinned bundle for the read-only guest. Omit the spent
 # compact writer entry entirely. Never change its protocol or receipts.
-COMPILER_INDEX = "9efee38ac731d8d1705a9d1b9340529fddb34e0939345d5a8de46d4b62d1495e"
+COMPILER_INDEX = "279a81555ca51e4978421e79f70b70155b29333da8504df14c53d0f0c40788d4"
 
 
 def compiler_bundle(root):
@@ -90,7 +90,21 @@ def compiler_bundle(root):
     data = files[repo]
     if hashlib.sha256(data).hexdigest() != '1f6c8e044d3ea63111c75e9873618df78151e628f3ce347e448a3a300d52c64e':
         raise ValueError('offline reader changed')
+    # Only status is entirely read-only. Inventory and LFS keep the
+    # batch boundaries that separate discovery from serial writes.
     edits = (
+        (b'    with closing(_project_batches(guard,expected,inspect)) as batches:\n'
+         b'        for _ in batches:\n            guard.remaining()',
+         b'    from modal_v5_compile import check_worktrees\n'
+         b'    check_worktrees(guard,expected,inspect)'),
+        (b'    sync_local(guard,aosp,launcher)\n',
+         b'    print("V5_REPO_SYNC_BEGIN",flush=True)\n'
+         b'    try:\n        sync_local(guard,aosp,launcher)\n'
+         b'    except subprocess.CalledProcessError as exc:\n'
+         b'        print("V5_REPO_SYNC_EXIT",exc.returncode,flush=True)\n        raise\n'
+         b'    except (subprocess.TimeoutExpired,TimeoutError):\n'
+         b'        print("V5_REPO_SYNC_TIMEOUT",flush=True)\n        raise\n'
+         b'    print("V5_REPO_SYNC_PASS",flush=True)\n'),
         (b'At most four read-only checks', b'At most sixteen read-only checks'),
         (b'Bound discovery to four readers', b'Bound discovery to sixteen readers'),
         (b'ThreadPoolExecutor(max_workers=4)', b'ThreadPoolExecutor(max_workers=16)'),
