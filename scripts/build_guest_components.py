@@ -73,7 +73,13 @@ def main():
                 ['MainActivity','HostShortcutActivity','HostLaunchBridgeProvider','HostNetworkBridgeProvider'])
         package(Path(temp), tools, jar, platform, 'TwoyiRedClipboard', Path('guest_clipboard'),
                 'dev.twoyi.redclipboard', 'clipboard', ['ClipboardBridgeProvider'])
-    print('GUEST_COMPONENTS_PASS ephemeral unsigned compile only')
+        if os.environ.get('RETAIN_VERIFIED_GUEST') == '1':
+            dest = Path(os.environ['RUNNER_TEMP']) / 'verified-guest'
+            dest.mkdir(mode=0o700)
+            for module in ('TwoyiRedLauncher', 'TwoyiRedClipboard'):
+                name = module + '-unsigned.apk'
+                (Path(temp)/module/name).rename(dest/name)
+    print('GUEST_COMPONENTS_PASS unsigned compile only')
 
 
 if __name__ == '__main__':

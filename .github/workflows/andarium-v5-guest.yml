@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/andarium-v5-guest.yml', 'scripts/build_guest_components.py', 'tools/andarium_execution.py', 'launcher_src/**', 'guest_clipboard/**']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: andarium-v5-guest-components
   cancel-in-progress: false
@@ -18,14 +19,56 @@ jobs:
       github.run_attempt == 1 && github.event.forced == false &&
       github.ref == 'refs/heads/build/andarium-v5-guest-20261218'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 2
       - name: Admit only the pinned public guest and compile both Android modules
+        if: github.event.before != 'a32f25b211fd6ad8dca36c31bb309fa6ba60fa72'
         env:
           HOST_TYPE: ${{ runner.environment }}
           ATTEMPT: ${{ github.run_attempt }}
         run: timeout -k 5s 360s python3 -I -B tools/andarium_execution.py guest
+      - name: Restore the recorded GitHub build input once
+        if: >-
+          github.event.before == 'a32f25b211fd6ad8dca36c31bb309fa6ba60fa72' &&
+          github.actor_id == '89365477' && runner.environment == 'github-hosted'
+        env:
+          READ_ARTIFACT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a32f25b211fd6ad8dca36c31bb309fa6ba60fa72
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object tools/andarium_v5_build_tools.py)" = a96688ffe9df41b9184e0b31fd12a797322c46c1
+          test "$(git hash-object tools/andarium_v5_restore.py)" = e5ab3bddfccf87abbdbac6b70ca5b24e1c98141a
+          test "$(git hash-object tools/modal_offline_repo.py)" = 96b0f6272061d850a31e28a22a4add0374ca288c
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 90 --max-filesize 400642279 -H "Authorization: Bearer $READ_ARTIFACT" --output "$RUNNER_TEMP/build-tools.zip" "https://api.github.com/repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/artifacts/17286154350/zip"
+          echo "8d0deca8185a4acfcd7df930f891f64e3d0a1b7162f199f4932c2a2d9a4336e3  $RUNNER_TEMP/build-tools.zip" | sha256sum -c -
+      - name: Check clean project inventory and build the guest with recovered Ninja offline
+        if: github.event.before == 'a32f25b211fd6ad8dca36c31bb309fa6ba60fa72'
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i \
+            PATH="$PATH" HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_JOB="$GITHUB_JOB" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REPOSITORY_ID="$GITHUB_REPOSITORY_ID" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" GITHUB_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" \
+            RUNNER_ARCH="$RUNNER_ARCH" RUNNER_OS="$RUNNER_OS" ImageOS="$ImageOS" \
+            HOST_TYPE="$HOST_TYPE" ATTEMPT="$ATTEMPT" RETAIN_VERIFIED_GUEST=1 \
+            timeout -k 3s 550s python3 -I -S -B -u tools/andarium_v5_restore.py
+      - name: Retain verified unsigned guest modules
+        if: github.event.before == 'a32f25b211fd6ad8dca36c31bb309fa6ba60fa72'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: andarium-v5-unsigned-guest-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-guest/
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: false

@@ -612,7 +612,7 @@ def execute_bound(tx,budget):
             raise ValueError('pinned source snapshot identity differs')
         sb.mount_image(str(BASE),snapshot)
         remaining(tx.deadline)
-        result=stage_and_execute(sb,files,source=tx.source,plan=tx.plan,
+        result=stage_and_execute(sb,files,source=tx.source,plan=tx.plan,batched=True,
             evidence=tx.evidence,duration=tx.duration,estimate=tx.estimate,
             budget=budget,deadline=tx.deadline,writer_deadline=tx.writer_deadline,
             writer_expires_utc=tx.writer_expires_utc,credit_budget=tx.credit_budget)

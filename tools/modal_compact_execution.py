@@ -136,10 +136,10 @@ def result_from_output(output,plan,request_sha):
         raise ValueError('compact result bounds differ')
     return {k:obj[k] for k in ('identity','manifest_sha256','encoded_bytes')}
 
-def stage_and_execute(sb,files,*,source,plan,evidence,duration,estimate,budget,deadline,writer_deadline,writer_expires_utc,credit_budget):
+def stage_and_execute(sb,files,*,source,plan,evidence,duration,estimate,budget,deadline,writer_deadline,writer_expires_utc,credit_budget,batched=False):
     """Only called after authenticated single-writer binding and runtime gate.
 
-    Exact reviewed files copied individually; no data export, no credentials.
+    The V5 controller selects one batch. Historical callers retain per-file staging.
     The outer workflow timeout is still required for hung provider RPCs.
     """
     from modal_prepare_once import text_exec
@@ -149,13 +149,17 @@ def stage_and_execute(sb,files,*,source,plan,evidence,duration,estimate,budget,d
     command_end=min(writer_deadline,deadline-budget.independent_seconds)
     with tempfile.TemporaryDirectory(prefix='andarium-compact-source-') as td:
         root=Path(td)
-        for name,raw in files.items():
-            p=root/name;p.write_bytes(raw)
-            remaining(command_end)
-            sb.filesystem.copy_from_local(p,str(TOOLS/name))
-            actual=text_exec(sb,['sha256sum',str(TOOLS/name)],command_end,256).split()
-            if actual!=[hashlib.sha256(raw).hexdigest(),str(TOOLS/name)]:
-                raise ValueError('staged source hash differs: '+name)
+        if batched:
+            from andarium_v5_stage import stage
+            stage(sb,files,root,command_end,text_exec)
+        else:
+            for name,raw in files.items():
+                p=root/name;p.write_bytes(raw)
+                remaining(command_end)
+                sb.filesystem.copy_from_local(p,str(TOOLS/name))
+                actual=text_exec(sb,['sha256sum',str(TOOLS/name)],command_end,256).split()
+                if actual!=[hashlib.sha256(raw).hexdigest(),str(TOOLS/name)]:
+                    raise ValueError('staged source hash differs: '+name)
         seconds=int(remaining(deadline))
         raw=request(source,plan,evidence,duration,estimate,budget,seconds,files,
                     credit_budget=credit_budget,writer_expires_utc=writer_expires_utc)

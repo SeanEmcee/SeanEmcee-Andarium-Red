@@ -53,6 +53,8 @@ def run(phase):
         require(git('rev-parse', 'HEAD:' + path) == oid, 'unreviewed guest source ' + path)
     print('ADMITTED public standard runner, guest components only', head, flush=True)
     child_env = {k: os.environ[k] for k in ('PATH', 'HOME', 'ANDROID_HOME', 'RUNNER_TEMP')}
+    if os.environ.get('RETAIN_VERIFIED_GUEST') == '1':
+        child_env['RETAIN_VERIFIED_GUEST'] = '1'
     subprocess.run([sys.executable, '-I', '-B', 'scripts/build_guest_components.py'],
                    cwd=ROOT, env=child_env, check=True, timeout=300)
 
