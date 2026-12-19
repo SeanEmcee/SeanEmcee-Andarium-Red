@@ -54,7 +54,10 @@ jobs:
           test "$(git -C "$k" rev-parse HEAD^{tree})" = 4bbe785cc473594874a0067b6281aa7c9d81f179
           test -z "$(git -C "$k" status --porcelain)"
           javac -version
-          bash scripts/first_build.sh "$k"
+          # Reuse run 50434341065 only for unchanged integration and test inputs.
+          git diff --exit-code 9091c6647fe7d3e7f00f36af2ea69e12863fa807 HEAD -- host launcher_src guest_clipboard tests tools/first_build_gate.py '*.py' ':!scripts/andarium_v5_device_sources.py'
+          python3 -B integrate_andarium.py --kernarium "$k" --source "$PWD" --dry-run
+          python3 -B integrate_andarium.py --kernarium "$k" --source "$PWD"
           git -C "$k" diff --stat
       - name: Compile device packages, runtime loader and live host for arm64 iOS
         run: |

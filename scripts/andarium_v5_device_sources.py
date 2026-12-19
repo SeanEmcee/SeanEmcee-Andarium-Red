@@ -38,9 +38,28 @@ def device_sources(root, out):
     run('xcrun', 'swift', 'build', '--package-path', app/'AndariumCore',
         '--scratch-path', scratch, '--configuration', 'release', '--target', 'AndariumCore',
         '--sdk', sdk, '--triple', target, cwd=root)
-    module, = scratch.rglob('Modules/AndariumCore.swiftmodule')
-    if not (module.parent/'GuestHostCore.swiftmodule').is_file():
-        raise ValueError('GuestHostCore device module missing')
+    # Xcode 27 may emit a module directory with an architecture-specific
+    # member, or a single module file. Only accept products in this fresh build.
+    imports = []
+    for name in ('AndariumCore', 'GuestHostCore'):
+        paths = sorted(scratch.rglob(name+'.swiftmodule'))
+        print('SWIFT_PRODUCT', name, [str(p.relative_to(scratch)) for p in paths], flush=True)
+        found = []
+        for path in paths:
+            if path.is_dir():
+                members = [path/'arm64-apple-ios.swiftmodule', path/'arm64.swiftmodule']
+            else:
+                members = [path]
+            for member in members:
+                if member.is_file() and member.stat().st_size and member.resolve().is_relative_to(scratch.resolve()):
+                    found.append(path.parent)
+        if not found:
+            raise ValueError('no arm64 iPhoneOS module for '+name)
+        # swiftc will also reject simulator and macOS modules for this target.
+        for folder in found:
+            if folder not in imports:
+                imports.append(folder)
+    flags = [arg for folder in imports for arg in ('-I', str(folder))]
     sources = []
     for directory in (app/'Andarium/Shared', app/'Andarium/Live', root/'GuestHost/Sources'):
         group = sorted(directory.rglob('*.swift'))
@@ -62,7 +81,7 @@ def device_sources(root, out):
         '-std=c++20', '-fobjc-arc', '-fmodules', '-c', loader, '-o', out/'RuntimeLoader.o',
         cwd=root)
     run('xcrun', 'swiftc', '-module-name', 'Andarium', '-parse-as-library',
-        '-sdk', sdk, '-target', target, '-I', module.parent, '-swift-version', '5',
+        '-sdk', sdk, '-target', target, *flags, '-swift-version', '5',
         '-default-isolation', 'MainActor', '-enable-upcoming-feature', 'MemberImportVisibility',
         '-enable-upcoming-feature', 'NonisolatedNonsendingByDefault',
         '-enable-upcoming-feature', 'InferIsolatedConformances',
