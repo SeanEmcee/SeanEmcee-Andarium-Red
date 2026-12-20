@@ -755,6 +755,32 @@ def probe_network(deadline):
     require(result.stdout == b'V5_NETWORK PROBE PASS 1\n', 'missing loopback proof')
 
 
+@contextmanager
+def report_compiler_exit():
+    """Keep arguments, source paths and build output inside the guest."""
+    try:
+        yield
+    except (subprocess.TimeoutExpired, TimeoutError):
+        print('V5_CUTOFF BUILD_TIMEOUT', flush=True)
+        raise
+    except subprocess.CalledProcessError as exc:
+        print('V5_CUTOFF BUILD_SIGNAL' if exc.returncode < 0 else 'V5_CUTOFF BUILD_EXIT', flush=True)
+        raise
+
+
+def wait_compiler(p, end):
+    # A timeout in the parent can race the build subprocess's own timer.
+    # A missing child report must never be interpreted as a successful build.
+    try:
+        status = p.wait(timeout=remaining(end))
+    except (subprocess.TimeoutExpired, TimeoutError):
+        print('V5_CUTOFF PARENT_TIMEOUT', flush=True)
+        raise
+    if status:
+        print('V5_CUTOFF CHILD_SIGNAL' if status < 0 else 'V5_CUTOFF CHILD_EXIT', flush=True)
+    require(status == 0, 'compiler failed')
+
+
 def compile_inside(end):
     require(os.getpid() == 1 and os.geteuid() == 0 and
             0 < remaining(end) <= MAX_SECONDS, "isolated compiler required")
@@ -795,7 +821,7 @@ def compile_inside(end):
             guard.remaining()
             guard.deadline = end
             print('V5_COMPILER_STARTED',flush=True)
-            with compiler_metrics():
+            with compiler_metrics(), report_compiler_exit():
                 subprocess.run(['bash', f.name, str(k), str(CANDIDATE), str(kernel),
                                 str(PRODUCT / 'proof'), '1001', '--jobs', '21',
                                 '--diagnostic-userdebug', '--use-prepared-source'],
@@ -889,7 +915,7 @@ def compile_detached(ident, root_input, deps, donor, deadline):
                              env=prep.ENV | {'ANDARIUM_PHASE_DEADLINE': repr(end),
                                              'ANDARIUM_PARENT_NET': network_identity()})
         try:
-            require(p.wait(timeout=remaining(end)) == 0, 'compiler failed')
+            wait_compiler(p, end)
         finally:
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)

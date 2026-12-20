@@ -187,6 +187,24 @@ def compiler_event(s):
     return None
 
 
+def remember_failure(events, line):
+    # Send only exact labels. Keep timeout and exit evidence even when a
+    # traceback or the controller's last-50-lines filter would bury it.
+    if line in ('V5_CUTOFF BUILD_TIMEOUT', 'V5_CUTOFF BUILD_SIGNAL', 'V5_CUTOFF BUILD_EXIT',
+                'V5_CUTOFF PARENT_TIMEOUT', 'V5_CUTOFF CHILD_SIGNAL', 'V5_CUTOFF CHILD_EXIT'):
+        events[line] = line
+    elif line.startswith('subprocess.TimeoutExpired:'):
+        events['timeout'] = 'V5_SUBPROCESS_TIMEOUT'
+    elif line.startswith('subprocess.CalledProcessError:'):
+        events['nonzero'] = 'V5_SUBPROCESS_NONZERO'
+
+
+def summary(events, diagnostics, failures, failed):
+    # Preserve the existing success path and never synthesize a receipt.
+    tail = list(failures.values()) if failed else []
+    return events[-(50 - len(tail)):] + diagnostics + tail
+
+
 if __name__ == '__main__':
     # Keep private build output on temporary root only. Return phase markers and
     # source line numbers, never arbitrary filenames, contents or environment.
@@ -201,12 +219,14 @@ if __name__ == '__main__':
                                     stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
         events = []
         diagnostics = []
+        failures = {}
         compiling = False
         with log.open('rb') as stream:
             for line in stream:
                 s = line[:512].decode('utf-8', 'replace').strip()
                 if s == 'V5_COMPILER_STARTED':
                     compiling = True
+                remember_failure(failures, s)
                 if compiling and (event := compiler_event(s)):
                     events.append(event)
                 if re.fullmatch(r'V5_NETWORK (?:PROBE|CHILD|INSIDE) (?:PASS|INVENTORY|NO_LOOPBACK|ROUTE|FALLBACK|EXTRA) [0-9]{1,5}',s):
@@ -296,7 +316,7 @@ if __name__ == '__main__':
                     events.append('NINJA ' + ' '.join(m.groups()))
                 if len(events) > 120:
                     del events[:40]
-        for event in events[-50:] + diagnostics:
+        for event in summary(events, diagnostics, failures, result.returncode != 0):
             print(event, flush=True)
         sys.exit(result.returncode)
     else:
