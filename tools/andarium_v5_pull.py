@@ -1,4 +1,5 @@
 """Read only the build-1001 result from the existing Volume after external receipt verification."""
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -18,6 +19,17 @@ WRITER = 'sb-01MA65TYJYSVX0NG2T1CHHK9K8'
 VOLUME_ID = 'vo-qMUpcfTdKql3qArt9rksTX'
 
 
+def billing_check(ws, cycle):
+    need(datetime.now(timezone.utc).strftime('%Y-%m') == cycle, 'billing month changed')
+    current = billing.validate_observation(billing.observation(ws.billing.summary(cycle=cycle)))
+    used = billing.number(current['resources']['Deployed Apps'])
+    credit = -billing.number(current['adjustments']['Credits'])
+    need(billing.number(current['billed']) == 0 and billing.number(current['gross']) < billing.MONTHLY
+         and billing.number(current['compute_upper']) <= billing.D('23.32')
+         and used > 0 and abs(used-credit) <= billing.D('.02'), 'credit mismatch')
+    return current
+
+
 def fetch(modal, work, seal):
     need(re.fullmatch('[a-f0-9]{64}',seal) and modal.__version__=='1.6.4', 'requires authenticated receipt')
     need(os.environ['MODAL_ENVIRONMENT']=='main' and os.environ['GITHUB_RUN_ATTEMPT']=='1' and
@@ -29,13 +41,12 @@ def fetch(modal, work, seal):
     need(ws.name=='seanemcee', 'workspace')
     end = monotonic()+600
 
+    cycle = datetime.now(timezone.utc).strftime('%Y-%m')
+
     def check():
-        observation = billing.validate_observation(billing.observation(ws.billing.summary(cycle='2026-12')))
-        need(billing.number(observation['billed'])==0 and
-             billing.number(observation['gross']) < billing.MONTHLY and
-             billing.number(observation['compute_upper']) <= billing.D('23.32') and
-             monotonic()<end, 'billing or deadline')
-        return observation
+        value = billing_check(ws, cycle)
+        need(monotonic() < end, 'deadline')
+        return value
 
     initial = check()
     inspect_provider(modal)

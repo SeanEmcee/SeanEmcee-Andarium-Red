@@ -12,7 +12,7 @@ import zipfile
 
 from modal_changed_layer import run, remaining, readonly_mount, real_directory
 from modal_compact_topology import mount_identity, reject_nested
-from modal_v5_compile import (build_from_retained, require, SCRATCH, probe_network,
+from modal_v5_compile import (build_from_retained, require, SCRATCH, probe_network, MAX_SECONDS,
                               FallbackTunnelError)
 from modal_prepare_guest import RETAINED
 
@@ -126,7 +126,7 @@ def private_vm_network(end):
 
 
 def main(seconds):
-    require(600 <= seconds <= 12480 and os.geteuid() == 0, 'external deadline')
+    require(600 <= seconds <= MAX_SECONDS + 420 and os.geteuid() == 0, 'external deadline')
     end = monotonic() + seconds
     original = mount_identity(VOLUME, readonly=False, provider_root=True)
 
@@ -147,7 +147,7 @@ def main(seconds):
         require(os.path.samefile(RETAINED, VOLUME), 'input identity')
         check()
         print('READONLY_SOURCE_VIEW_PASS', flush=True)
-        cutoff = min(monotonic() + 12000, end - 420)
+        cutoff = min(monotonic() + MAX_SECONDS, end - 420)
         with private_vm_network(cutoff):
             target, proof = build_from_retained(cutoff)
         require(readonly_mount(RETAINED) == view, 'source changed')
@@ -213,7 +213,7 @@ if __name__ == '__main__':
         main(int(sys.argv[2]))
     elif len(sys.argv) == 2:
         timeout = int(sys.argv[1])
-        require(600 <= timeout <= 12480, 'deadline')
+        require(600 <= timeout <= MAX_SECONDS + 420, 'deadline')
         with log.open('xb') as out:
             result = subprocess.run([sys.executable, '-B', '-u', __file__, '--private', str(timeout)],
                                     stdout=out, stderr=subprocess.STDOUT, timeout=timeout)

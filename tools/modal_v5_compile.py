@@ -32,7 +32,7 @@ ROOT = Path("/andarium-build-root")
 PRODUCT = Path("/work/build-output")
 TARGET = Path("andarium-red-userdebug/target/product/lineage_andarium/obj/"
               "PACKAGING/target_files_intermediates/lineage_andarium-target_files.zip")
-MAX_SECONDS = 12000
+MAX_SECONDS = 19260  # 19800 minus host, command and proof reserves
 
 
 def require(ok, reason):

@@ -67,7 +67,7 @@ def render(log,controller,run,job,out):
     require(("PREFIX = '"+prefix+"'") in git('show',controller+':tools/modal_v5_export.py').splitlines(),
             'unexpected producer generation')
     source = TOOLS/'andarium_v5_pull.py'
-    require(git('hash-object',str(source))=='b316f5886f5a1ba1303acb39c4122ac651f55a74','reader drift')
+    require(git('hash-object',str(source))=='441e9ae1d8760198431bed599fe3bc81db714514','reader drift')
     code=source.read_text().replace('andarium-v5-1001-eef27f3',prefix).replace(
         'sb-01MA65TYJYSVX0NG2T1CHHK9K8',writer)
     require(("WRITER = '"+writer+"'") in code.splitlines() and
