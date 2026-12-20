@@ -1,0 +1,81 @@
+name: Andarium V5 validate IPA reader and Apple prerequisites
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-reader-test.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-v5-reader-test
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '6452b7cd6ecba211fa15e81a613eb6a2ab8bbfed' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: xcode-27
+    # The live host reads CMMotionManager.authorizationStatus on iOS 27.2+.
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Check public standard Apple runner and exact parent
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(git rev-parse HEAD^)" = 6452b7cd6ecba211fa15e81a613eb6a2ab8bbfed
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
+          xcodebuild -version
+          test "$(xcodebuild -version | tail -1)" = "Build version 27B52"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          jdk="$(/usr/libexec/java_home -v 17)"
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-reader-test.yml)"
+          test "$(git hash-object scripts/package_unsigned_ipa.sh)" = 5f4063bc64bff37ad0daa44f54ac08c4fbfc1101
+          test "$(git hash-object tools/andarium_v5_pull.py)" = "441e9ae1d8760198431bed599fe3bc81db714514"
+          test "$(git hash-object scripts/andarium_v5_finish.sh)" = 94fe901f67a0a64c5afee6e0e6cb1f9bf53ec0fd
+          test "$(git hash-object scripts/andarium_v5_restore_host.py)" = c9d61abc5df829f5e890964a2c2d017368d0ae56
+          test "$(git hash-object scripts/andarium_v5_proof.py)" = 985f0c0b705880ddd7c9fc6e7177ebd235b343bb
+          test "$(git hash-object scripts/andarium_v5_archive.py)" = 487ce00e4737bd967536cda61bd556c63872c4de
+          test "$(git hash-object tools/modal_vm_qualification.py)" = a2c52a42490528bb1a96dbab0358bea5b8329438
+          test "$(git hash-object tools/modal_compact_credit_budget.py)" = 7456db15310229a7167f2b3b9cdd1bfbd0cf9079
+          test "$(git hash-object tools/modal_qualification_admission.py)" = 7a1ce099c0ad91eea3a50c3844376dc2e9b52c74
+          test "$(git hash-object tools/modal_volume_inspection_contract.py)" = e64d42f5c92bae0a3267ccb7f2cb055c13c2560d
+          test "$(git hash-object tools/andarium_account.py)" = f09dc61de52f60e55f11bee3ae2c016f51c92be2
+          test "$(git hash-object tools/andarium_observer_versions.txt)" = 7fdf050746952dbfd46427fdc99ed6f126759b63
+          python3 -I -c 'import sys; assert sys.version_info >= (3,11)'
+          py="$(command -v python3)"
+          echo "OBS_PY=$py" >> "$GITHUB_ENV"
+          "$py" -I -m pip --isolated --disable-pip-version-check download --retries 0 --no-cache-dir --only-binary=:all: -r tools/andarium_observer_versions.txt -d "$RUNNER_TEMP/wheels" -q
+          echo "1bb631edeb7c4eae86be330430924784bf54b646cd16dc996a229c1ef81f6c9d  $RUNNER_TEMP/wheels/modal-1.6.4-py3-none-any.whl" | shasum -a 256 -c -
+          "$py" -I -S -B tools/andarium_account.py prepare
+
+          "$py" -B -I -S - <<'PY'
+          import os, sys, pathlib
+          sys.path.extend([str(pathlib.Path("tools").resolve()), str(pathlib.Path(os.environ["RUNNER_TEMP"])/"observer")])
+          import andarium_v5_pull as reader
+          import modal
+          assert modal.__version__ == '1.6.4'
+          assert 'MODAL_TOKEN_ID' not in os.environ and 'MODAL_TOKEN_SECRET' not in os.environ
+          assert reader.VOLUME_ID == 'vo-qMUpcfTdKql3qArt9rksTX'
+          print('IPA_READER_IMPORT_AND_WHEEL_CHECKS_PASS')
+          PY
+          "$py" -B -I -S tools/bind_v5_ipa.py --help
+          bash -n scripts/package_unsigned_ipa.sh
+          bash -n scripts/andarium_v5_finish.sh
