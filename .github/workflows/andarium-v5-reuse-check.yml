@@ -1,0 +1,93 @@
+name: Andarium V5 validate saved iPhone host, frameworks and APKs
+on:
+  push:
+    branches: [build/andarium-v5-guest-20261218]
+    paths: ['.github/workflows/andarium-v5-reuse-check.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: andarium-v5-reuse-check
+  cancel-in-progress: false
+jobs:
+  restore:
+    if: >-
+      github.repository == 'SeanEmcee/SeanEmcee-Andarium-Red' &&
+      github.repository_id == '1464535596' &&
+      github.actor_id == '89365477' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/build/andarium-v5-guest-20261218' &&
+      github.event.before == '33998ffe24cb4de774ccee0aadba6717da00cb2a' &&
+      github.run_attempt == 1 && github.event.forced == false
+    runs-on: xcode-27
+    # The live host reads CMMotionManager.authorizationStatus on iOS 27.2+.
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Check public standard Apple runner and exact parent
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(git rev-parse HEAD^)" = 33998ffe24cb4de774ccee0aadba6717da00cb2a
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:host)" = 9ea3fc022434a042d1308edd56d0e4aaa5de2d90
+          xcodebuild -version
+          test "$(xcodebuild -version | tail -1)" = "Build version 27B52"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          jdk="$(/usr/libexec/java_home -v 17)"
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/andarium-v5-reuse-check.yml)"
+          test "$(git hash-object scripts/package_unsigned_ipa.sh)" = 5f4063bc64bff37ad0daa44f54ac08c4fbfc1101
+          test "$(git hash-object tools/andarium_v5_pull.py)" = "b316f5886f5a1ba1303acb39c4122ac651f55a74"
+          test "$(git hash-object scripts/andarium_v5_finish.sh)" = 94fe901f67a0a64c5afee6e0e6cb1f9bf53ec0fd
+          test "$(git hash-object scripts/andarium_v5_restore_host.py)" = c9d61abc5df829f5e890964a2c2d017368d0ae56
+          test "$(git hash-object scripts/andarium_v5_proof.py)" = 985f0c0b705880ddd7c9fc6e7177ebd235b343bb
+          test "$(git hash-object scripts/andarium_v5_archive.py)" = 487ce00e4737bd967536cda61bd556c63872c4de
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: imxieyi/Kernarium
+          ref: fbe12ee72d195f0241c4fc24090a98b259026604
+          persist-credentials: false
+          path: .build/Kernarium
+      - name: Restore completed V5 runtime with both digest checks
+        env:
+          READ_ARTIFACT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/runtime.zip"
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 240 --max-filesize 91269940 -H "Authorization: Bearer $READ_ARTIFACT" -o "$archive" "https://api.github.com/repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/artifacts/17290105699/zip"
+          echo "dc451e142adb0fc6962eb94410e7bd45bbec594bb57388a78fbb553a5207b6b0  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP/reused"
+          runtime="$RUNNER_TEMP/reused/runtime.tar.gz"
+          echo "fd22c11ccc0483ab875cdd80ce4176e83ae0f6398d698b85eadc98944142d279  $runtime" | shasum -a 256 -c -
+          k="$PWD/.build/Kernarium"
+          mkdir -p "$k/.build"
+          test ! -e "$k/.build/kernarium-xcframeworks"
+          tar -xzf "$runtime" -C "$k/.build"
+          python3 -B scripts/verify_ios_runtime_xcframeworks.py --root "$k/.build/kernarium-xcframeworks" --kernarium "$k"
+          curl -q --silent --show-error --fail --location --max-redirs 1 --proto '=https' --proto-redir '=https' --retry 0 --max-time 240 --max-filesize 274393851 -H "Authorization: Bearer $READ_ARTIFACT" -o "$RUNNER_TEMP/host.zip" "https://api.github.com/repos/SeanEmcee/SeanEmcee-Andarium-Red/actions/artifacts/17290418403/zip"
+          echo "9faf4ee73c92ba278b231c1a067a18b65f76a292cd9d43a8fa4b5ed8d957cd2d  $RUNNER_TEMP/host.zip" | shasum -a 256 -c -
+      - name: Restore original device executable and use the six original APK files
+        run: |
+          set -euo pipefail
+          k="$PWD/.build/Kernarium"
+          test "$(git -C "$k" rev-parse HEAD)" = fbe12ee72d195f0241c4fc24090a98b259026604
+          test "$(git -C "$k" rev-parse HEAD^{tree})" = 4bbe785cc473594874a0067b6281aa7c9d81f179
+          test -z "$(git -C "$k" status --porcelain --untracked-files=no)"
+          python3 -B scripts/andarium_v5_restore_host.py "$RUNNER_TEMP/host.zip" "$PWD/.build"
+          app="$PWD/.build/device-host/Andarium.app"
+          test ! -e "$app/andarium-system"
+          bash scripts/first_build.sh "$k" --with-apps | tee "$RUNNER_TEMP/restore.log"
+          test "$(grep -c 'verified-existing' "$RUNNER_TEMP/restore.log")" -eq 6
+          test -s "$app/Andarium"
+          echo SAVED_HOST_RUNTIME_AND_APP_INPUTS_PASS_ANDROID_DISK_STILL_REQUIRED
